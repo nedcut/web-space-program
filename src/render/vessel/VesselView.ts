@@ -10,6 +10,7 @@ import { bakeEngineSoot, buildPartMeshVariant, createPlume, partMeshParams, getE
 import { qRotate } from '../../util/quat';
 import { fairingJettisoned, isFairingDef } from '../../sim/vessel/fairing';
 import { engineShrouds, type EngineShroud } from '../../sim/vessel/shroud';
+import { thrustLimit } from '../../sim/vessel/tweaks';
 import type { Vec3 } from '../../util/vec3';
 
 const _panelPosition = new THREE.Vector3(), _panelQuaternion = new THREE.Quaternion(), _panelScale = new THREE.Vector3();
@@ -213,7 +214,7 @@ export class VesselView {
       const eng = p.def.modules.find((m): m is EngineModule => m.type === 'engine');
       if (eng) {
         for (const a of getExhaustAnchors(obj)) {
-          const pl = createPlume({ type: eng.plume, exitRadius: (a.userData.exitRadius as number) ?? 0.4, seed: p.uid });
+          const pl = createPlume({ type: eng.plume, engine: eng, exitRadius: (a.userData.exitRadius as number) ?? 0.4, seed: p.uid + plumes.length * 0.618 });
           a.add(pl.object);
           plumes.push(pl);
         }
@@ -397,7 +398,7 @@ export class VesselView {
       if (pv.lightKey !== key) { pv.lightKey = key; setLightAppearance(pv.object, on, p.tweaks?.lightColor); }
     }
     if (p.engine) {
-      const thr = p.engine.ignited && !p.engine.flamedOut ? p.engine.throttle : 0;
+      const thr = p.engine.ignited && !p.engine.flamedOut ? p.engine.throttle * thrustLimit(p) : 0;
       for (const pl of pv.plumes) pl.update({ throttle: thr, ambientPressure, time });
       setEngineGimbal(pv.object, p.engine.gimbal.a, p.engine.gimbal.b);
     }

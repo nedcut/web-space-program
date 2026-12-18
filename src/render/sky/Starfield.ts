@@ -200,6 +200,9 @@ export class Starfield {
 
   /** Brightness multiplier (e.g. reduce when the camera is in daylight to mimic eye adaptation). */
   setBrightness(scale: number): void {
+    // Keep the Milky Way visible until its onBeforeRender hook has finished the bake.
+    // After that, clear daytime skies need neither the full-screen band nor the points.
+    this.group.visible = scale > 0 || !!(this.milkyMap && !this.milkyMap.done);
     this.starMat.uniforms.uScale.value = scale;
     if (this.milkyMat) this.milkyMat.uniforms.uIntensity.value = 0.035 * scale;
   }

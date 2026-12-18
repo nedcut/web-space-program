@@ -1368,10 +1368,8 @@ export class FlightController {
       this.site.update(origin, t, camera.position, pv);
     } else this.site?.hide();
     this.planets.update({ t, origin, camera, sunPos, dt, focusBody: wv.body, viewportHeight: this.pipeline.lodViewportHeight, switchViewportHeight: this.pipeline.lodSwitchViewportHeight });
-    const eclipse = this.planets.sunVisibility?.(origin, sunPos) ?? 1;
-    const tint = this.planets.sunTint?.(origin, sunPos) ?? [1, 1, 1];
     this.lighting.update(wv, origin, bodyState.position, groundAltitude, air.density,
-      camera, eclipse, tint, this.nightVision, this.pipeline.pixelRatio, this.effects);
+      camera, this.planets.sunlight(origin, sunPos), this.nightVision, this.pipeline.pixelRatio, this.effects);
     prof.add('planets', t0);
     t0 = prof.now();
     // The scene opts out of the renderer's automatic pass (see flightScene): update once, then decide shadows.

@@ -2165,3 +2165,13 @@ moves inside one session still use `game.set({ scene })`.
   reduction episode or full-resolution trial at a hold or a frame-rate-cap change; scale and backoff timers stay.
 - No hysteresis on the near/far terrain switch or Earth's regional material switch: a 200 s launch to 137 km
   crossed each boundary once (camera shake stays under 10 cm), and a material switch only swaps prewarmed programs.
+
+## Launch lighting and clouds (2026-12-18)
+
+- Target 60 fps in Chrome on the MacBook and PC. Measure an unpaused ascent with the frame cap set to 60 and
+  check the internal render scale alongside frame times. The fixed-camera GPU measurements still isolate draw cost.
+- High and Ultra share one Earth coverage map between cloud shadows, the nearby volume and the distant shell.
+  The satellite composite leaves many warm coasts clear, so the bake adds scattered cumulus there. Limit volume
+  sampling to nearby rays and shade the opacity-weighted depth once to bound the cost. Medium keeps the thin shell.
+- Exhaust uses the engine's rated loss of specific impulse at sea level as a proxy for nozzle expansion.
+  This affects the rendering only. Standard stays approachable, with more demanding physics reserved for Real.

@@ -387,8 +387,7 @@ export class HubScene {
     this.planets.update({ t, origin, camera: this.camera, sunPos, dt, focusBody: 'earth', viewportHeight: this.pipeline.lodViewportHeight, switchViewportHeight: this.pipeline.lodSwitchViewportHeight });
     frameProfiler.add('planets', p0);
     const camSim = add(origin, { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z });
-    const eclipse = this.planets.sunVisibility?.(camSim, sunPos) ?? 1;
-    const tint = this.planets.sunTint?.(camSim, sunPos) ?? [1, 1, 1];
+    const { lum: eclipse, tint, angularRadius } = this.planets.sunlight(camSim, sunPos);
     const tmax = Math.max(1e-6, tint[0], tint[1], tint[2]);
     // Sun elevation at the pad drives an artistic golden-hour grade and the sky-fill strength.
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(frame);
@@ -401,8 +400,9 @@ export class HubScene {
     this.ambient.groundColor.setRGB(0.2, 0.15, 0.1);
     this.ambient.intensity = 0.05 + 0.15 * day;
     this.scene.environmentIntensity = 0.06 + 0.3 * day;
+    this.stars.setBrightness(1 - THREE.MathUtils.smoothstep(elev, -9, 7));
     this.stars.update(this.camera, this.pipeline.pixelRatio);
-    this.glare.update(this.camera, sd, eclipse, tint);
+    this.glare.update(this.camera, sd, eclipse, tint, angularRadius);
 
     p0 = frameProfiler.now();
     this.updateHover(performance.now());

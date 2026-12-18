@@ -171,7 +171,7 @@ function build() {
     const eng = findModule(def, 'engine');
     if (eng && plumesOn()) {
       for (const a of getExhaustAnchors(mesh)) {
-        const p = createPlume({ type: eng.plume, exitRadius: a.userData.exitRadius ?? 0.3 });
+        const p = createPlume({ type: eng.plume, engine: eng, exitRadius: a.userData.exitRadius ?? 0.3 });
         a.add(p.object);
         plumes.push(p);
       }
