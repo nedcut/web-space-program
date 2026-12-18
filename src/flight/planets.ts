@@ -20,12 +20,16 @@ export interface PlanetLayerUpdate {
   switchViewportHeight?: number;
 }
 
+export interface Sunlight {
+  /** Visible sunlight after eclipses and atmospheric extinction, as luminance and unit-luminance linear RGB. */
+  lum: number;
+  tint: [number, number, number];
+  angularRadius: number;
+}
+
 export interface PlanetLayer {
   update(u: PlanetLayerUpdate): void;
-  /** 0..1 fraction of the sun visible from a point (eclipses / atmospheric extinction, luminance). */
-  sunVisibility?(point: Vec3, sunPos: Vec3): number;
-  /** Per-channel sun transmittance (for tinting the sun light at sunset). */
-  sunTint?(point: Vec3, sunPos: Vec3): [number, number, number];
+  sunlight(point: Vec3, sunPos: Vec3): Sunlight;
   /** True when the body's renderer has no pending terrain work (or it isn't rendered at all). */
   isIdle?(id: string): boolean;
   /** Surface ready; decorative scatter need not hold flight controls behind a loading screen. */
@@ -52,7 +56,7 @@ export function createPlanetLayer(scene: THREE.Scene, universe: Universe, qualit
     const fx = new CometEffects(); scene.add(fx.root); return [b.id, fx] as const;
   }));
   let lastT = 0;
-  let lastOrigin: Vec3 = { x: 0, y: 0, z: 0 };
+  const sunRadius = universe.body(universe.sunId).radius;
 
   const make = (id: string) => {
     const b = universe.body(id);
@@ -63,16 +67,19 @@ export function createPlanetLayer(scene: THREE.Scene, universe: Universe, qualit
     return pr;
   };
 
-  const occluders = (point: Vec3, sunPos: Vec3) => {
-    let tint: [number, number, number] = [1, 1, 1];
+  const sunlight = (point: Vec3, sunPos: Vec3): Sunlight => {
+    const tint: [number, number, number] = [1, 1, 1];
     for (const [id, pr] of renderers) {
       if (universe.body(id).kind === 'star') continue;
       const bp = universe.ephem.getBodyState(id, lastT).position;
       const v = pr.sunVisibility(point, bp, sunPos);
-      tint = [tint[0] * v[0], tint[1] * v[1], tint[2] * v[2]];
+      tint[0] *= v[0]; tint[1] *= v[1]; tint[2] *= v[2];
     }
     const lum = 0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2];
-    return { lum, tint };
+    // Glare already scales by luminance. Pass only the colour shift to avoid double extinction.
+    if (lum > 0) { tint[0] /= lum; tint[1] /= lum; tint[2] /= lum; }
+    const angularRadius = Math.asin(sunRadius / Math.max(sunRadius, length(sub(sunPos, point))));
+    return { lum, tint, angularRadius };
   };
 
   return {
@@ -80,7 +87,6 @@ export function createPlanetLayer(scene: THREE.Scene, universe: Universe, qualit
       for (const [id, fx] of comets) fx.update(universe.ephem.getBodyState(id, u.t).position, u.sunPos,
         u.origin, universe.body(id).radius, 149597870700 * scale.s, u.t);
       lastT = u.t;
-      lastOrigin = u.origin;
       // Bodies that cannot be within creation range (from their heliocentric distance bounds) are skipped
       // without evaluating their ephemeris: same decisions, a handful of Kepler solves per frame instead of ~60.
       const ranges = heliocentricRanges(universe.bodies), r = length(u.origin);
@@ -124,13 +130,7 @@ export function createPlanetLayer(scene: THREE.Scene, universe: Universe, qualit
     isIdle(id) {
       return renderers.get(id)?.idle ?? true;
     },
-    sunVisibility(point, sunPos) {
-      void lastOrigin;
-      return occluders(point, sunPos).lum;
-    },
-    sunTint(point, sunPos) {
-      return occluders(point, sunPos).tint;
-    },
+    sunlight,
     dispose() {
       for (const fx of comets.values()) fx.dispose();
       for (const pr of renderers.values()) {

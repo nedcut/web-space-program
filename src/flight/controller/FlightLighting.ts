@@ -8,6 +8,7 @@ import { SunGlare } from '../../render/sky/SunGlare';
 import type { QualitySettings } from '../../render/core/quality';
 import type { FlightFx } from '../../render/fx/FlightFx';
 import type { Universe } from '../../game/universe';
+import type { Sunlight } from '../planets';
 import type { WorldVessel } from '../../game/world';
 import { length, sub, type Vec3 } from '../../util/vec3';
 
@@ -82,13 +83,12 @@ export class FlightLighting {
   }
 
   update(wv: WorldVessel, origin: Vec3, bodyPosition: Vec3, groundAltitude: number, airDensity: number,
-    camera: THREE.PerspectiveCamera, eclipse: number, tint: readonly number[], nightVision: boolean, pixelRatio: number, effects: FlightFx) {
+    camera: THREE.PerspectiveCamera, { lum: eclipse, tint, angularRadius }: Sunlight, nightVision: boolean, pixelRatio: number, effects: FlightFx) {
     const tmax = Math.max(1e-6, tint[0], tint[1], tint[2]);
     this.sunLight.color.setRGB(tint[0] / tmax, tint[1] / tmax, tint[2] / tmax);
     this.sunLight.intensity = 3.2 * eclipse;
     // Night vision lights what the camera looks at, strongest in full shadow so daylight shading is untouched.
     const dark = nightVision ? 1 - eclipse : 0;
-    this.ambient.intensity = 0.12 + 1.4 * dark;
     // Always in the scene (intensity 0 when off): toggling visibility would change the light count and recompile shaders.
     this.nightLight.intensity = 2.2 * dark;
     if (dark > 0) {
@@ -128,8 +128,15 @@ export class FlightLighting {
       performance.now(),
     );
     this.scene.environmentIntensity = 0.85 + 0.35 * airFrac;
+    // The sky hemisphere follows the local vertical as the planet rotates beneath the craft.
+    // Scattered daylight fills the shaded hull and washes out stars well above the cloud tops.
+    const daylight = THREE.MathUtils.smoothstep(this.envUp.dot(this.sunDirection), -0.15, 0.12);
+    this.ambient.position.copy(this.envUp);
+    this.ambient.intensity = 0.12 + 1.4 * dark + 0.75 * Math.sqrt(airFrac) * daylight * eclipse;
+    const skyBrightness = daylight * THREE.MathUtils.smoothstep(airFrac, 0, 0.075);
+    this.stars.setBrightness(1 - skyBrightness);
     this.stars.update(camera, pixelRatio);
-    this.glare.update(camera, this.sunDirection, eclipse);
+    this.glare.update(camera, this.sunDirection, eclipse, tint, angularRadius);
   }
 
   updateShadows() { this.shadowCache.update(this.scene, this.sunLight, this.renderer.shadowMap.enabled); }

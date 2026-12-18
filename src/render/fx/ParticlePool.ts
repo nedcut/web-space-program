@@ -58,7 +58,7 @@ export class ParticlePool {
         uniform float time; uniform vec3 groundNormal; uniform float groundOffset; uniform vec3 glowColor;
         varying float groundHeight; varying float radius; varying vec3 tint; varying float alpha; varying float hot;
         varying vec2 local; varying float span; varying vec2 axis; varying float phase; varying float erosion; varying vec3 glow;
-        varying vec3 cloud; varying float round; varying vec3 segAxis;
+        varying vec3 cloud; varying float round; varying vec3 segAxis; varying float trail;
         // Columns billow out quickly behind the nozzle, then spread steadily; puffs grow linearly.
         float grow(float size, float age) { return size * mix(.43, .5, column.w) * (1. + column.w * 2.5 * (1. - exp(-age * 1.2)) + max(0.,params.w)*age); }
         float fade(float age) {
@@ -67,6 +67,7 @@ export class ParticlePool {
           return step(0.,age) * (1.-step(1.,life)) * body * min(1.,age*8.);
         }
         void main() {
+          trail = column.w;
           float ageA = max(0., time - params.x);
           float ageB = ageA - segment.w;
           float valid = step(params.x,time) * (1.-step(1.,ageA/max(.001,params.y))) * step(.001,params.y);
@@ -122,7 +123,7 @@ export class ParticlePool {
         uniform vec3 sunDirection; uniform vec3 sunColor; uniform vec3 skyColor; uniform float time;
         varying float groundHeight; varying float radius; varying vec3 tint; varying float alpha; varying float hot;
         varying vec2 local; varying float span; varying vec2 axis; varying float phase; varying float erosion; varying vec3 glow;
-        varying vec3 cloud; varying float round; varying vec3 segAxis;
+        varying vec3 cloud; varying float round; varying vec3 segAxis; varying float trail;
         // Arithmetic hash (no sin): stable precision on mobile/Apple GPUs and cheap.
         float hash(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
         float vnoise(vec3 p) {
@@ -139,10 +140,11 @@ export class ParticlePool {
           float r2 = dot(q,q); if(r2 > 1.6) discard;
           // Joint cross-fade weights (1 inside the segment, linear across each overlapping end; puffs unaffected).
           float joint = mix(clamp((local.x + cap) / (2.*cap), 0., 1.) * clamp((span + cap - local.x) / (2.*cap), 0., 1.), 1., round);
-          // Two octaves of value noise in radii plus a low-frequency bulge, each fading out before it aliases.
-          // End-on columns drop the along-axis part of the noise coordinate: the stacked caps then share one coherent
-          // ragged silhouette (normalised by radius) instead of layering into bands.
-          vec3 c = cloud / max(radius, 1e-3);
+          // End-on columns suppress axial variation so stacked caps share a silhouette.
+          // Anchor long trails in metres. Dividing kilometres of travel by a changing
+          // radius stretched the noise so far that the anti-alias filter erased it.
+          float ribbon = trail * (1. - round);
+          vec3 c = cloud / max(mix(radius, 24., trail), 1e-3);
           c -= segAxis * dot(c, segAxis) * round * .85;
           vec3 np = c + vec3(phase, phase * .37, time * .03);
           float fw = length(fwidth(np));
@@ -152,7 +154,8 @@ export class ParticlePool {
           float body = 1. - r2 / (bulge * bulge);
           // Zero at the quad border whatever the noise does: no hard cuts.
           float window = (1. - smoothstep(.75, 1., beyond)) * (1. - smoothstep(1.05, 1.3, abs(local.y)));
-          float density = smoothstep(0., .6 + .3*erosion, body + (n - .5) * .9 - erosion * .3) * window;
+          float density = smoothstep(0., .6 + .3*erosion, body + (n - .5) * (.9 + .6 * ribbon) - erosion * .3 - .22 * ribbon) * window;
+          density *= 1. - ribbon * clamp(.55 - n, 0., .55);
           // Fire / sparks: emissive, simple soft disc.
           vec3 color;
           if (hot > .5) color = tint * (.8 + .4*n);

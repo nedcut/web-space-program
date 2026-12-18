@@ -43,6 +43,26 @@ describe('engine plume', () => {
     p.dispose();
   });
 
+  it('keeps a vacuum bell or a throttled lifter confined longer during ascent', () => {
+    const base = { type: 'kerolox', exitRadius: 1, seed: 4 } as const;
+    const lifter = createPlume({ ...base, engine: { ispVac: 320, ispAsl: 285 } });
+    const upper = createPlume({ ...base, engine: { ispVac: 345, ispAsl: 255 } });
+    const sample = (plume: typeof lifter, throttle: number, ambientPressure: number) => {
+      plume.update({ throttle, ambientPressure, time: 1 });
+      const u = uniforms(plume.object);
+      return { radius: u.uRB.value as number, spacing: u.uDS.value as number, shock: u.uDiaAmp.value as number };
+    };
+    const ascent = sample(lifter, 1, 16000);
+    for (const confined of [sample(upper, 1, 16000), sample(lifter, 0.5, 16000)]) {
+      expect(confined.radius).toBeLessThan(ascent.radius);
+      expect(confined.spacing).toBeLessThan(ascent.spacing);
+      expect(confined.shock).toBeGreaterThan(ascent.shock);
+    }
+    expect(sample(lifter, 1, 0)).toEqual(sample(upper, 1, 0));
+    lifter.dispose();
+    upper.dispose();
+  });
+
   it('keeps the cone hull radius non-decreasing so the ray/cone intersection stays single-nappe', () => {
     for (const type of TYPES) {
       const p = createPlume({ type, exitRadius: 0.7, seed: 5 });

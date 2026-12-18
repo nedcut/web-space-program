@@ -19,7 +19,7 @@ export class CloudMap extends ProceduralCubeMap {
     land.needsUpdate = true;
     super(size, GLSL_CLOUD_BAKE, {
       format: THREE.RedFormat,
-      defines: { FINE_OCT: size >= 1024 ? 2 : 1, BILLOW_OCT: size >= 1024 ? 3 : 2 },
+      defines: { COASTAL_CUMULUS: size >= 1536 ? 1 : 0, FINE_OCT: size >= 1024 ? 2 : 1, BILLOW_OCT: size >= 1024 ? 3 : 2 },
       uniforms: { uLand: { value: land }, uReal: { value: land }, uHasReal: { value: 0 } },
     });
     this.land = land;
@@ -86,7 +86,17 @@ float realClouds(vec3 pBF) {
   float d = smoothstep(0.07, 0.78, r);
   d = pow(d, 0.85);
   float fine = cloudFbm(pBF * 160.0, FINE_OCT);
-  return clamp(d * (0.92 + 0.16 * fine), 0.0, 1.0);
+  d *= 0.92 + 0.16 * fine;
+  #if COASTAL_CUMULUS
+    // Add scattered fair-weather clouds along warm coasts where the satellite
+    // composite is clear. Bake them into the same field that casts shadows.
+    float land = texture(uLand, vec2(uv.x, 1.0 - uv.y)).r;
+    float coast = smoothstep(0.0, 0.22, min(land, 1.0 - land));
+    float warm = 1.0 - smoothstep(0.55, 0.77, abs(lat));
+    float cells = cloudFbm(pBF * 83.0, 2) + 0.65 * fine;
+    d = max(d, 0.68 * warm * coast * smoothstep(0.0, 0.42, cells));
+  #endif
+  return clamp(d, 0.0, 1.0);
 }
 vec4 bake(vec3 pBF) {
   if (uHasReal > 0.5) return vec4(realClouds(pBF), 0.0, 0.0, 1.0);

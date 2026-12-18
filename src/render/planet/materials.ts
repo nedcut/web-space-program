@@ -1432,18 +1432,88 @@ export function createCloudMaterial(u: PlanetUniforms, q: QualitySettings, cloud
         return clamp(d * (1.0 + n), 0.0, 1.0);
       }
 
+      #if CLOUD_DETAIL >= 3
+      // First interval through a 1.8 km deck, including rays starting inside. Offset the
+      // CPU's squared distance, so a metre of altitude survives even at real Earth scale.
+      const float band = 900.0;
+      vec2 cloudSegment(float b) {
+        vec2 outer = raySphereC(b, uCamCCloud - band * (2.0 * uCloudRadius + band));
+        vec2 inner = raySphereC(b, uCamCCloud + band * (2.0 * uCloudRadius - band));
+        if (inner.x > 0.0 && inner.y > 0.0) outer.y = inner.x;
+        else if (inner.y > 0.0) outer.x = inner.y;
+        return vec2(max(0.0, outer.x), outer.y);
+      }
+
+      // Integrate opacity, distance and sunlit fraction front to back. Shade the
+      // weighted sample once, including the expensive atmospheric light path.
+      vec3 cloudDeck(vec3 rd, float b, vec2 span, float wisps) {
+        const int steps = CLOUD_DETAIL == 4 ? 10 : 6;
+        float dt = min(span.y - span.x, 10500.0) / float(steps);
+        // Vary sample depth with the clouds, avoiding stationary screen-space grain.
+        float offset = 0.5 + 0.35 * wisps;
+        vec3 sum = vec3(0.0);
+        for (int i = 0; i < steps; i++) {
+          float t = span.x + (float(i) + offset) * dt;
+          vec3 p = uCloudRot * (uCamRel + rd * t);
+          float cover = textureLod(uCloudMap, p, 0.0).r;
+          if (cover <= 0.0) continue;
+          float h = (uCamCCloud + t * (2.0 * b + t)) / (2.0 * uCloudRadius * band);
+          // Shallow bases and rounded tops that rise with the baked coverage.
+          float n = snoise(p / 2100.0) + 0.55 * wisps;
+          float top = min(1.0, 0.05 + 1.15 * cover + 0.52 * n);
+          float shape = smoothstep(-0.98, -0.52, h + 0.12 * n) * smoothstep(0.0, 0.45, top - h);
+          float density = max(0.0, cover * (1.0 + n) - 0.13) * (1.0 + 1.7 * cover) * shape;
+          float a = 1.0 - exp(-density * dt / band);
+          float light = exp(-density * max(0.0, top - h) * 2.4);
+          sum += (1.0 - sum.x) * a * vec3(1.0, t, light);
+        }
+        return sum;
+      }
+      #endif
+
       void main() {
         ${GLSL_LOGDEPTH_FRAG}
         if (uCloudShell <= 0.0) discard;
         vec3 rd = normalize(vWorldPos - cameraPosition);
         float b = dot(uCamRel, rd);
         vec2 tc = raySphereC(b, uCamCCloud);
-        if (tc.y < 0.0) discard;
         bool below = uCamCCloud < 0.0;
         float t = below ? tc.y : tc.x;
-        if (t < 0.0) discard;
+        float sunlit = below ? 0.0 : 1.0;
         vec2 tg = raySphereC(b, uCamCGround);
-        if (tg.x > 0.0 && tg.x < t) discard;
+        float d = 0.0;
+        #if CLOUD_DETAIL >= 3
+          // Skip the volume intersections altogether from orbit.
+          vec2 span = vec2(0.0);
+          float local = 0.0;
+          if (abs(uCamCCloud) < 40000.0 * uCloudRadius) {
+            span = cloudSegment(b);
+            if (span.y <= span.x) discard;
+            local = 1.0 - smoothstep(9000.0, 18000.0, span.x);
+          }
+          if (local > 0.0) {
+            // A grazing ray can cross the tops without hitting the middle of the deck.
+            // Evaluate fine erosion once per ray in the planet's rotating frame.
+            vec3 edge = uCloudRot * (uCamRel + rd * (span.x + 0.5 * min(span.y - span.x, 4000.0)));
+            float wisps = fbm3(edge / 360.0, 3);
+            vec3 cloud = cloudDeck(rd, b, span, wisps) * (local / 1.2);
+            if (local < 1.0 && tc.y >= 0.0 && t >= 0.0) {
+              float shell = cloudAt(uCamRel + rd * t, t, 0.0);
+              cloud += (1.0 - local) * shell * vec3(1.0, t, sunlit);
+            }
+            if (cloud.x < 0.01) discard;
+            d = cloud.x;
+            t = cloud.y / d;
+            sunlit = cloud.z / d;
+            d = clamp(d * (1.0 + local * (0.75 * wisps - 0.04)), 0.0, 1.0);
+            sunlit = clamp(sunlit + local * wisps * 0.42, 0.0, 1.0);
+          } else
+        #endif
+        {
+          if (tc.y < 0.0 || t < 0.0 || (tg.x > 0.0 && tg.x < t)) discard;
+          d = cloudAt(uCamRel + rd * t, t, 0.0);
+          if (d < 0.01) discard;
+        }
         // Depth belongs to the analytic cloud hit, not the back of the proxy sphere.
         // This also works in the small gap between the true shell and its inflated mesh.
         #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
@@ -1451,21 +1521,19 @@ export function createCloudMaterial(u: PlanetUniforms, q: QualitySettings, cloud
           gl_FragDepth = log2(1.0 + viewDepth) * logDepthBufFC * 0.5;
         #endif
         vec3 rel = uCamRel + rd * t;
-        float d = cloudAt(rel, t, 0.0);
-        if (d < 0.01) discard;
         vec3 up = normalize(rel);
         float muS = dot(up, uSunDir);
         vec3 sunT = sunTransmittance(rel) * ringShadow(rel);
         // Self-shadowing: blurred density a few tens of km towards the sun.
         float dS = texture(uCloudMap, uCloudRot * (up + uSunDir * 0.006), 2.5).r;
-        float shadow = mix(1.0, below ? 0.4 : 0.72, smoothstep(0.1, 0.9, dS));
+        float shadow = mix(1.0, mix(0.4, 0.72, sunlit), smoothstep(0.1, 0.9, dS));
         float cosT = dot(rd, uSunDir);
         // Henyey–Greenstein forward lobe: thin edges glow when looking towards the sun.
         float g = 0.65;
         float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cosT, 1.5);
         float phase = 0.62 + 0.09 * hg * (1.0 - 0.75 * d);
         // Seen from below, thick cores are grey (light has scattered out on the way through).
-        float base = below ? mix(1.0, 0.38, smoothstep(0.25, 1.0, d)) : mix(1.0, 0.82, d * d);
+        float base = mix(mix(1.0, 0.38, smoothstep(0.25, 1.0, d)), mix(1.0, 0.82, d * d), sunlit);
         vec3 albedo = vec3(0.93);
         float lit = max(muS + 0.12, 0.0) / 1.12;
         #if CLOUD_DETAIL >= 3
@@ -1482,7 +1550,7 @@ export function createCloudMaterial(u: PlanetUniforms, q: QualitySettings, cloud
           }
         #endif
         vec3 col = albedo * uSunColor * sunT * shadow * phase * lit * base / ATMO_PI;
-        col += albedo * skyAmbient(rel, up) / ATMO_PI * (below ? 1.0 : 1.25);
+        col += albedo * skyAmbient(rel, up) / ATMO_PI * mix(1.0, 1.25, sunlit);
         float a = clamp(d * 1.2, 0.0, 0.98);
         col = applyAerialPerspective(col, rd, t, AERIAL_STEPS * uStepScale);
         gl_FragColor = vec4(col * a, a);

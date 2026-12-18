@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { VesselEvent, VesselState } from '../../sim/vessel/runtime';
 import type { Vec3 } from '../../util/vec3';
 import type { QualityId } from '../core/quality';
-import { rcsEnabled, rcsMask } from '../../sim/vessel/tweaks';
+import { rcsEnabled, rcsMask, thrustLimit } from '../../sim/vessel/tweaks';
 import { DebrisPool } from './DebrisPool';
 import { FairingPanels } from './FairingPanels';
 import { TRAIL_OPACITY, trailStyle, type TrailStyle } from './eventDesign';
@@ -158,7 +158,7 @@ export class FlightFx {
       this.nozzle.set(0,-height*.5,0).applyQuaternion(this.engineRotation);
       this.nozzle.x+=p.position.x-v.com.x; this.nozzle.y+=p.position.y-v.com.y; this.nozzle.z+=p.position.z-v.com.z;
       this.nozzle.applyQuaternion(this.rotation).add(v.position);
-      const throttle = Math.min(1, Math.max(0,p.engine.throttle));
+      const throttle = Math.min(1, Math.max(0,p.engine.throttle * thrustLimit(p)));
       const lightPower = (engine.plume==='ion'?2:engine.plume==='hydrolox'?45:180) * throttle * Math.min(4,Math.sqrt(p.engine.thrust/100000));
       this.point.copy(this.nozzle).sub(origin).addScaledVector(this.exhaust,1.5);
       this.engineLightPosition.addScaledVector(this.point,lightPower);

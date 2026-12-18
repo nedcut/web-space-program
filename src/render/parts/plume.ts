@@ -22,6 +22,8 @@ export type PlumeType = EngineModule['plume'];
 
 export interface PlumeOptions {
   type: PlumeType;
+  /** Nozzle sensitivity from the simulated vacuum and sea-level specific impulses. */
+  engine?: Pick<EngineModule, 'ispVac' | 'ispAsl'>;
   /** Nozzle exit radius, m. */
   exitRadius: number;
   /** Plume length at full throttle at sea level, m (default scales with exit radius and type). */
@@ -158,8 +160,8 @@ const profileChunk = /* glsl */ `
   float profile(float v) {
     v = clamp(v, 0.0, 1.0);
     float sl = 1.0 - uNeck * smoothstep(0.0, 0.15, v) + uSpread * v * v;
-    float vac = 1.0 + uExpand * pow(v, 0.55);
-    float bulge = uBulge * smoothstep(0.0, 0.3, v) * (1.0 - 0.4 * smoothstep(0.3, 1.0, v));
+    float vac = 1.0 + uExpand * v * (2.0 - v);
+    float bulge = uBulge * smoothstep(0.0, 0.2, v) * (1.0 - smoothstep(0.2, 0.5, v));
     return (mix(vac, sl, uAtm) + bulge) * uThrScale;
   }
 `;
@@ -248,7 +250,9 @@ const volumeFragment = (STEPS: number) => /* glsl */ `
     // turbulence: scrolls downstream, coarsens as the plume widens
     float n = vnoise(vec3(p.xz / R * 1.6, x / uRe * uNoiseFreq - uTime * uScroll) + uSeed);
     float tz = smoothstep(0.0, 0.3, v);
-    float rnD = rn * (1.0 + uTurb * tz * (n - 0.5) * 1.6);
+    // Air entrainment breaks up the outer shear layer. In vacuum it fans out smoothly.
+    float billow = uTurb * tz * (2.0 * n - 1.0);
+    float rnD = rn * (1.0 + billow);
     float axial = pow(max(1.0 - v, 0.0), 1.5) * mix(exp(-v * 2.5), 1.0, uAtm);
     // envelope: filled gaussian blended with a brighter shear-layer ring (afterburning at the edge)
     float ringD = (rnD - 0.72) * 2.6;
@@ -258,11 +262,11 @@ const volumeFragment = (STEPS: number) => /* glsl */ `
     vec3 ec = mix(ramp(T), uTail, smoothstep(0.2, 0.85, v) * uTailAmt);
     float soot = 0.0;
     if (uSoot > 0.0) {
-      float sn = vnoise(vec3(p.xz / R * 2.6, x / uRe * 0.14 - uTime * uScroll * 0.25) + uSeed * 1.7);
-      soot = uSoot * smoothstep(0.42, 0.72, sn) * smoothstep(0.08, 0.35, v);
+      float sn = vnoise(vec3(p.xz / R * 4.2, x / uRe * 0.28 - uTime * uScroll * 0.25) + uSeed * 1.7);
+      soot = uSoot * smoothstep(0.4, 0.68, sn) * smoothstep(0.02, 0.24, v);
     }
     ec = mix(ec, uCool * 0.25, soot);
-    vec3 e = ec * (env * uEnvAmp * mix(0.45, 1.0, uAtm) * (0.7 + 0.6 * n) * (1.0 - 0.7 * soot));
+    vec3 e = ec * (env * uEnvAmp * mix(0.45, 1.0, uAtm) * (0.7 + 0.6 * n + billow) * (1.0 - 0.7 * soot));
     return e;
   }
 
@@ -320,8 +324,8 @@ const volumeFragment = (STEPS: number) => /* glsl */ `
     float axy = dot(rd.xz, rd.xz);
     float tc = clamp(axy > 1e-8 ? -dot(ro.xz, rd.xz) / axy : t0, t0, t1);
     vec3 pc = ro + rd * tc;
-    float rcw = uRe * uCoreR * mix(1.7, 1.0, uAtm);
     float vc = -pc.y / uL;
+    float rcw = uRe * uCoreR * mix(1.7, 1.0, uAtm) * (1.0 - 0.55 * smoothstep(0.0, uCoreLen, vc));
     float b2 = dot(pc.xz, pc.xz) / (rcw * rcw);
     float chord = min(rcw * 1.121 / max(sqrt(axy), 1e-4), t1 - t0);
     acc += uHot * (uCoreAmp * exp(-2.5 * b2) * (1.0 - smoothstep(uCoreLen * 0.3, uCoreLen, vc)) * chord);
@@ -342,7 +346,7 @@ const volumeFragment = (STEPS: number) => /* glsl */ `
         float df = (f - 0.5) / 0.045;
         float rD = uDiaWidth * 0.9 * rd0;
         float disc = exp(-df * df) * min(2.0 * sqrt(max(rD * rD - bd * bd, 0.0)) * invS, span);
-        acc += uDiamond * ((knot * 0.9 + disc * 1.0) * uDiaAmp * exp(-idx * uDiaDecay) * (1.0 - smoothstep(0.35, 0.75, -pc.y / uL)));
+        acc += uDiamond * ((knot + disc * 0.45) * uDiaAmp * exp(-idx * uDiaDecay) * (1.0 - smoothstep(0.35, 0.75, -pc.y / uL)));
       }
     }
     gl_FragColor = vec4(acc * (uGain / uRe), 1.0);
@@ -427,20 +431,19 @@ const smoothstep = (e0: number, e1: number, x: number) => {
 /** JS mirror of the GLSL `profile()`. */
 function profile(v: number, atm: number, st: Style, bulge: number, thrScale: number): number {
   const sl = 1 - st.neck * smoothstep(0, 0.15, v) + st.spread * v * v;
-  const vac = 1 + st.expandVac * Math.pow(v, 0.55);
-  const b = bulge * smoothstep(0, 0.3, v) * (1 - 0.4 * smoothstep(0.3, 1, v));
+  const vac = 1 + st.expandVac * v * (2 - v);
+  const b = bulge * smoothstep(0, 0.2, v) * (1 - smoothstep(0.2, 0.5, v));
   return (vac + (sl - vac) * atm + b) * thrScale;
-}
-
-/** Normalized atmosphere factor 0 (vacuum) .. 1 (sea level), spread smoothly over 0..1 atm. */
-function plumeAtmosphere(ambientPressure: number): number {
-  return smoothstep(0, 1, Math.sqrt(Math.max(0, ambientPressure) / 101325));
 }
 
 const vec = (c: RGB) => new THREE.Vector3(c[0], c[1], c[2]);
 
 export function createPlume(opts: PlumeOptions): Plume {
   const st = STYLES[opts.type] ?? STYLES.kerolox;
+  // At fixed mass flow, fractional Isp loss is fractional thrust loss to back pressure.
+  // Use it as a proxy for nozzle expansion, relative to a lifter losing ~11% at 1 atm.
+  const engine = opts.engine;
+  const sensitivity = engine && engine.ispVac > 0 ? Math.max(0.5, 9 * (1 - engine.ispAsl / engine.ispVac)) : 1;
   const re = Math.max(0.02, opts.exitRadius);
   const length = opts.length ?? re * st.lengthFactor + 0.5;
   const seed = opts.seed ?? Math.random() * 100;
@@ -522,7 +525,10 @@ export function createPlume(opts: PlumeOptions): Plume {
       const thr = Math.max(0, Math.min(1, throttle));
       group.visible = thr > 0.001;
       if (!group.visible) return;
-      const a = st.pressureSensitive ? plumeAtmosphere(ambientPressure) : 1;
+      // Lower chamber pressure at part throttle keeps the jet confined higher into the climb.
+      // A cube root spreads the transition across several decades of ambient pressure.
+      const confinement = Math.max(0, ambientPressure) * sensitivity / (101325 * thr);
+      const a = st.pressureSensitive ? smoothstep(0, 1, Math.cbrt(confinement)) : 1;
       const still = game.get().settings.reduceMotion;
       const t = still ? 0 : time % 512;
 
@@ -532,7 +538,7 @@ export function createPlume(opts: PlumeOptions): Plume {
       const flick = 1 + flAmp * wob;
       const thrGain = smoothstep(0, 0.2, thr) * (0.3 + 0.7 * thr);
 
-      const bulge = st.expandVac * 0.32 * 4 * a * (1 - a);
+      const bulge = st.expandVac * 0.23 * 4 * a * (1 - a);
       const thrScale = 0.85 + 0.15 * thr;
       const L = length * (st.vacLength + (1 - st.vacLength) * a) * (0.3 + 0.7 * thr) * (1 + 0.04 * (flick - 1));
 
@@ -560,7 +566,10 @@ export function createPlume(opts: PlumeOptions): Plume {
       u.uD0.value = 0;
       u.uDiaAmp.value = st.diaAmp * smoothstep(0.3, 0.95, a) * (0.4 + 0.6 * thr);
       u.uDiaDecay.value = st.diaDecay * (1 + 1.5 * (1 - a));
-      u.uHaze.value = st.haze * thrGain * flick * (0.35 + 0.65 * a);
+      u.uHaze.value = st.haze * thrGain * flick * (0.08 + 0.92 * a);
+      u.uRing.value = st.ring * (0.5 + 0.5 * a);
+      u.uSoot.value = st.soot * a;
+      u.uTurb.value = st.turb * (0.25 + 0.75 * a);
     },
     dispose() {
       volumeMat.dispose();
