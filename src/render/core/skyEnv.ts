@@ -77,6 +77,7 @@ const fragment = /* glsl */ `
   uniform vec3 uSun;
   uniform vec3 uZenith;
   uniform vec3 uHorizon;
+  uniform vec3 uLimb;
   uniform vec3 uGround;
   uniform vec3 uBounce;
   uniform vec3 uSunCol;
@@ -89,7 +90,8 @@ const fragment = /* glsl */ `
     float h = dot(d, uUp);
     float sunAmt = max(dot(d, uSun), 0.0);
     // sky above the (possibly depressed) horizon, ground/planet below it
-    float sky = smoothstep(uHorizonCos - 0.04, uHorizonCos + 0.04, h);
+    float edge = h - uHorizonCos;
+    float sky = smoothstep(-0.012, 0.012, edge);
     float t = clamp((h - uHorizonCos) / max(1.0 - uHorizonCos, 1e-3), 0.0, 1.0);
     vec3 skyCol = mix(uHorizon, uZenith, pow(t, 0.55));
     skyCol += uHorizon * 0.6 * pow(sunAmt, 6.0); // forward-scatter glow around the sun
@@ -101,7 +103,14 @@ const fragment = /* glsl */ `
     float lambert = max(dot(bodyNormal, uSun), 0.0);
     vec3 groundCol = uGround * (0.06 + 0.94 * lambert);
     groundCol += uBounce * lambert; // sunlit ground under a landed/low vessel (fill for its shadow side)
+    // Grazing paths through a sunlit atmosphere produce a narrow, bright
+    // horizon in polished fittings, plus a wider coloured fringe on the disc.
+    // The PMREM filters both by the finish of each material.
+    float litLimb = smoothstep(-0.12, 0.22, dot(bodyNormal, uSun));
+    float rim = 1.0 - smoothstep(0.0, 0.055, abs(edge));
+    float haze = 1.0 - smoothstep(0.0, 0.35, abs(edge));
     vec3 col = mix(groundCol, skyCol, sky);
+    col += litLimb * (uLimb * (rim + 0.35 * haze * (1.0 - sky)) + uHorizon * rim * 0.55);
     col += uSunCol * (pow(sunAmt, 900.0) * 40.0 + pow(sunAmt, 40.0) * 0.6);
     // Above thin air: a faint cool fill from everywhere and a broad lobe around the Sun. Backlit hulls keep
     // their form (a grazing rim from the lobe, a readable shadow side from the fill) instead of going black.
@@ -155,6 +164,7 @@ export class SkyEnvironment {
         uSun: { value: new THREE.Vector3(0, 1, 0) },
         uZenith: { value: new THREE.Color() },
         uHorizon: { value: new THREE.Color() },
+        uLimb: { value: new THREE.Color() },
         uGround: { value: new THREE.Color() },
         uBounce: { value: new THREE.Color() },
         uSunCol: { value: new THREE.Color() },
@@ -198,6 +208,10 @@ export class SkyEnvironment {
     const hor = new THREE.Color(0.55 + 0.35 * low, 0.6 + 0.08 * low, 0.68 - 0.25 * low).multiplyScalar(airVis * day * 0.9);
     u.uZenith.value.copy(zen);
     u.uHorizon.value.copy(hor);
+    // Suppress the band once the planet shrinks to a few texels. Airless
+    // worlds supply no sky tint. Eclipse removes the reflected rim as well.
+    const disc = THREE.MathUtils.smoothstep(p.bodyAngle, 0.08, 0.5);
+    u.uLimb.value.setRGB(tint[0], tint[1], tint[2]).multiplyScalar((1 - airVis) * disc * p.daylight);
     // Ground / planetshine: albedo lit by the sun, a little skylight even in shadow.
     const g = p.ground;
     u.uGround.value.setRGB(g[0] * 0.9, g[1] * 0.9, g[2] * 0.9);

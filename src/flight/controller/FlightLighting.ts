@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SkyEnvironment, surfaceBounce } from '../../render/core/skyEnv';
 import { ShadowMapCache } from '../../render/core/shadowCache';
 import { maxDrawingEdge } from '../../render/core/drawingLimits';
+import { padFlood } from '../../render/fx/thermalSurface';
 import { updateSiteShadow } from '../../render/site/shadows';
 import { Starfield } from '../../render/sky/Starfield';
 import { SunGlare } from '../../render/sky/SunGlare';
@@ -17,6 +18,7 @@ export class FlightLighting {
   private stars: Starfield;
   private glare: SunGlare;
   private skyEnv: SkyEnvironment;
+  private readonly padLamp = new THREE.Vector3();
   private readonly envUp = new THREE.Vector3();
   private readonly envBounce: [number, number, number] = [0, 0, 0];
   private sunLight = new THREE.DirectionalLight(0xffffff, 3.2);
@@ -83,7 +85,7 @@ export class FlightLighting {
   }
 
   update(wv: WorldVessel, origin: Vec3, bodyPosition: Vec3, groundAltitude: number, airDensity: number,
-    camera: THREE.PerspectiveCamera, { lum: eclipse, tint, angularRadius }: Sunlight, nightVision: boolean, pixelRatio: number, effects: FlightFx) {
+    camera: THREE.PerspectiveCamera, { lum: eclipse, tint, angularRadius }: Sunlight, nightVision: boolean, pixelRatio: number, effects: FlightFx, site?: THREE.Group) {
     const tmax = Math.max(1e-6, tint[0], tint[1], tint[2]);
     this.sunLight.color.setRGB(tint[0] / tmax, tint[1] / tmax, tint[2] / tmax);
     this.sunLight.intensity = 3.2 * eclipse;
@@ -131,6 +133,13 @@ export class FlightLighting {
     // The sky hemisphere follows the local vertical as the planet rotates beneath the craft.
     // Scattered daylight fills the shaded hull and washes out stars well above the cloud tops.
     const daylight = THREE.MathUtils.smoothstep(this.envUp.dot(this.sunDirection), -0.15, 0.12);
+    // The site's own emissive materials already shade its fixtures. Only flight hardware
+    // needs the lamp contribution. Reuse the existing part shader without a new scene light.
+    padFlood.w = 0;
+    if (site?.visible && wv.body === 'earth' && daylight < 1 && site.position.lengthSq() < 400 * 400) {
+      const lamp = this.padLamp.set(36, 18, 60).applyQuaternion(site.quaternion).add(site.position);
+      padFlood.set(lamp.x, lamp.y, lamp.z, (1 - daylight) * (1 - dark));
+    }
     this.ambient.position.copy(this.envUp);
     this.ambient.intensity = 0.12 + 1.4 * dark + 0.75 * Math.sqrt(airFrac) * daylight * eclipse;
     const skyBrightness = daylight * THREE.MathUtils.smoothstep(airFrac, 0, 0.075);

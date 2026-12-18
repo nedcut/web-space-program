@@ -1,21 +1,27 @@
-import type { VesselState } from '../../sim/vessel/runtime';
-import { game } from '../../game/store';
 import * as THREE from 'three';
+import type { AtmosphereSample } from '../../sim/atmosphere/api';
+import type { VesselState } from '../../sim/vessel/runtime';
+import { stagnationHeatFlux, suttonGravesK } from '../../sim/vessel/heating';
+import { faceIndex } from '../../sim/vessel/shapes';
+import { game } from '../../game/store';
 
-/**
- * Re-entry plasma: an additive, noise-animated shock sheath in front of the vessel plus a glowing wake
- * streaming behind it. Driven by stagnation heat flux (W/m²) so it fades in naturally around Mach 5+.
- * The group is oriented so its +Y axis points INTO the airflow (i.e. along the vessel's air-relative velocity).
- */
+// One open shell, measured in nose radii. Its blunt cap stays fixed to the leading face as the wake lengthens.
 const vert = /* glsl */ `
   #include <common>
   #include <logdepthbuf_pars_vertex>
+  uniform float uIntensity;
+  uniform float uTime;
   varying vec3 vPos;
   varying vec3 vNormalV;
   varying vec3 vViewDir;
   void main() {
     vPos = position;
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    float trail = max(0., -position.y);
+    vec3 p = position;
+    float phase = dot(position.xz, vec2(4., 2.)) + trail * 2.2 - uTime * 9.;
+    p.xz *= 1. + smoothstep(0., 4., trail) * (.07 * sin(phase) + .05 * sin(phase * 1.7 + position.z));
+    p.y -= trail * (uIntensity - .65);
+    vec4 mv = modelViewMatrix * vec4(p, 1.);
     vNormalV = normalize(normalMatrix * normal);
     vViewDir = normalize(-mv.xyz);
     gl_Position = projectionMatrix * mv;
@@ -28,68 +34,85 @@ const frag = /* glsl */ `
   #include <logdepthbuf_pars_fragment>
   uniform float uTime;
   uniform float uIntensity;
-  uniform float uWake;
-  uniform vec3 uColorHot;
-  uniform vec3 uColorCool;
+  uniform vec3 uHot;
+  uniform vec3 uCool;
   varying vec3 vPos;
   varying vec3 vNormalV;
   varying vec3 vViewDir;
-  float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+  float hash(vec3 p) {
+    p = fract(p * .1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+  }
   float noise(vec3 p) {
     vec3 i = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
+    f = f * f * (3. - 2. * f);
     return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
                mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
   }
   void main() {
     #include <logdepthbuf_fragment>
-    // y in [-1, 1]: +1 = stagnation side (front), -1 = wake tip.
-    float y = vPos.y;
-    float front = smoothstep(-0.2, 1.0, y);
-    float wake = (1.0 - smoothstep(.1, .55, y)) * smoothstep(-1.0,-.45,y) * uWake;
-    float rim = pow(max(1.0 - abs(dot(normalize(vNormalV), normalize(vViewDir))), 0.0), 1.5);
-    float n = noise(vPos * 3.0 + vec3(0.0, uTime * 9.0, 0.0)) * 0.6 + noise(vPos * 7.0 - vec3(0.0, uTime * 15.0, 0.0)) * 0.4;
-    float streak = smoothstep(-.25,.85,sin(atan(vPos.z,vPos.x)*11.0 + n*6.0 + y*9.0 - uTime*7.0));
-    float a = (wake * streak * (.08 + n*.32) + front * (.12 + rim*.65)) * uIntensity;
-    // Fade the proxy silhouette and the far wake so it reads as a sheath of gas, not a solid cone.
-    a *= smoothstep(0.0,.5,abs(dot(normalize(vNormalV),normalize(vViewDir)))) * smoothstep(-.85,.2,y);
-    vec3 col = mix(uColorCool, uColorHot, clamp(front + n * 0.3, 0.0, 1.0));
-    gl_FragColor = vec4(col * a * 4.0, 1.0);
+    float trail = max(0., -vPos.y);
+    float cap = smoothstep(-1.2, .2, vPos.y);
+    float mu = abs(dot(normalize(vNormalV), normalize(vViewDir)));
+    // The projected tangent is brightest, but let the last few pixels fall away at the proxy boundary.
+    float rim = 1. - smoothstep(.04, .72, mu);
+    float window = smoothstep(0., .16, mu);
+    vec2 around = vPos.xz / max(.55, length(vPos.xz));
+    // Sample on a cylinder to keep the flowing filaments continuous across the longitude seam.
+    float flow = trail - uTime * 6.;
+    float eddy = noise(vec3(around * 3., flow * .6));
+    vec2 curl = around * 14. + (eddy - .5) * (1. + trail * .45);
+    float strands = noise(vec3(curl, flow * 1.1));
+    float fine = noise(vec3(curl * 2.7, flow * 2.6));
+    float ridge = smoothstep(.43, .86, strands * .7 + fine * .3);
+    float decay = exp(-trail * .31) * (1. - smoothstep(4.5, 11., trail + (1. - eddy) * 3.));
+    float bow = cap * (.13 + 1.45 * rim) + .45 * exp(-abs(vPos.y) * 3.);
+    float wake = decay * (.05 + .48 * eddy + ridge * (1.6 + 1.7 * rim)) * (1. - cap);
+    vec3 hot = mix(uHot, vec3(1., .91, .78), uIntensity * rim * .85);
+    vec3 gas = hot * bow + mix(uCool, uHot, decay * (.35 + .55 * ridge)) * wake;
+    gl_FragColor = vec4(gas * window * uIntensity * uIntensity * 2.15, 1.);
   }
 `;
 
+/** Centre of the incoming face in vessel-relative render space, and its effective radius and thermal response. */
+export interface EntryFace {
+  center: THREE.Vector3;
+  radius: number;
+  shedding: number;
+}
+
 export class ReentryFx {
   readonly object = new THREE.Group();
+  readonly face: EntryFace = { center: new THREE.Vector3(), radius: 0, shedding: 0 };
   private readonly axis = new THREE.Vector3(0, 1, 0);
   private readonly point = new THREE.Vector3();
   private readonly localAir = new THREE.Vector3();
   private readonly partRotation = new THREE.Quaternion();
-  private readonly frontCenter = new THREE.Vector3();
   private readonly rotation = new THREE.Quaternion();
-  private mesh: THREE.Mesh;
-  private mat: THREE.ShaderMaterial;
+  private readonly mesh: THREE.Mesh;
+  private readonly mat: THREE.ShaderMaterial;
 
   constructor() {
-    // Capsule-like envelope: hemisphere front + long cone wake, unit radius, built along +Y in [-1, 1].
-    const profile: THREE.Vector2[] = [new THREE.Vector2(0,-1), new THREE.Vector2(.4,-.65), new THREE.Vector2(1.1,.15)];
-    for (let i = 0; i <= 16; i++) {
-      const a = (1 - i / 16) * (Math.PI / 2);
-      profile.push(new THREE.Vector2(Math.sin(a), 0.4 + Math.cos(a) * 0.6));
+    // Local +Y points into the oncoming air. Cap rises .42 radii from a broad shoulder.
+    const profile: THREE.Vector2[] = [];
+    const low = game.get().settings.quality === 'low';
+    const rings = low ? 20 : 54;
+    for (let i = rings; i > 0; --i) {
+      const d = 11 * i / rings;
+      profile.push(new THREE.Vector2(1.25 + .47 * (1 - Math.exp(-d * .7)) + .025 * d, -d));
     }
-    const geo = new THREE.LatheGeometry(profile, game.get().settings.quality === 'low' ? 16 : game.get().settings.quality === 'medium' ? 48 : 64);
+    for (let i = 0; i <= 14; i++) {
+      const a = i * Math.PI / 28;
+      profile.push(new THREE.Vector2(1.25 * Math.cos(a), .42 * Math.sin(a)));
+    }
+    const geo = new THREE.LatheGeometry(profile, low ? 24 : 64);
     this.mat = new THREE.ShaderMaterial({
-      vertexShader: vert,
-      fragmentShader: frag,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      vertexShader: vert, fragmentShader: frag, transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true,
       uniforms: {
-        uTime: { value: 0 },
-        uIntensity: { value: 0 },
-        uWake: { value: 1 },
-        uColorHot: { value: new THREE.Color(1.0, 0.55, 0.25) },
-        uColorCool: { value: new THREE.Color(1.0, 0.25, 0.45) },
+        uTime: { value: 0 }, uIntensity: { value: 0 },
+        uHot: { value: new THREE.Color() }, uCool: { value: new THREE.Color() },
       },
     });
     this.mesh = new THREE.Mesh(geo, this.mat);
@@ -99,45 +122,55 @@ export class ReentryFx {
     this.object.visible = false;
   }
 
-  /**
-   * @param heatFlux stagnation heat flux, W/m² (visible from ~10 kW/m², saturates around 300 kW/m²)
-   * @param airDirInto unit vector (render space) pointing into the oncoming air, i.e. along air-relative velocity
-   * @param radius vessel bounding radius, m
-   */
-  update(heatFlux: number, airDirInto: THREE.Vector3, radius: number, time: number, vessel?: VesselState, body = 'earth') {
-    const k = THREE.MathUtils.clamp((Math.log10(Math.max(heatFlux, 1)) - 4.0) / 1.5, 0, 1);
-    this.object.visible = k > 0.01;
-    if (!this.object.visible) return;
-    this.mat.uniforms.uIntensity.value = k * k;
-    this.mat.uniforms.uTime.value = game.get().settings.reduceMotion ? 0 : time;
-    this.frontCenter.set(0,0,0);
-    let leading = radius * .75;
-    let crossRadius = Math.max(.5, radius * .45);
-    if (vessel) {
-      this.rotation.set(vessel.orientation.x, vessel.orientation.y, vessel.orientation.z, vessel.orientation.w);
-      leading = -Infinity;
-      for (const p of vessel.parts) {
-        this.point.set(p.position.x-vessel.com.x,p.position.y-vessel.com.y,p.position.z-vessel.com.z).applyQuaternion(this.rotation);
-        const shape = p.def.shape;
-        const pr = shape.kind === 'box' ? Math.max(shape.size.x,shape.size.z)*.5 : Math.max(shape.radiusTop,shape.radiusBottom);
-        this.partRotation.set(p.rotation.x,p.rotation.y,p.rotation.z,p.rotation.w).premultiply(this.rotation).invert();
-        this.localAir.copy(airDirInto).applyQuaternion(this.partRotation);
-        const extent = shape.kind === 'box' ? (Math.abs(this.localAir.x)*shape.size.x + Math.abs(this.localAir.y)*shape.size.y + Math.abs(this.localAir.z)*shape.size.z)*.5 : Math.abs(this.localAir.y)*shape.height*.5 + Math.hypot(this.localAir.x,this.localAir.z)*pr;
-        const center = this.point.dot(airDirInto);
-        const front = center + extent;
-        if (front > leading) { leading = front; crossRadius = pr; this.frontCenter.copy(this.point).addScaledVector(airDirInto,-center); }
+  /** Unit air-relative direction. Return the same normalized strength used by audio and the particle pool. */
+  update(air: AtmosphereSample, speed: number, direction: THREE.Vector3, dt: number, vessel: VesselState, body: string): number {
+    this.object.visible = false;
+    this.face.shedding = 0;
+    // Heat flux alone lights up slow, dense-air flight. Require hypersonic flow as well.
+    const mach = speed / Math.max(1, air.speedOfSound);
+    if (air.density <= 0 || mach <= 3 || !vessel.parts.length) return 0;
+    this.rotation.copy(vessel.orientation);
+    let leading = -Infinity;
+    for (const p of vessel.parts) {
+      this.point.copy(p.position).sub(vessel.com).applyQuaternion(this.rotation);
+      this.partRotation.copy(p.rotation).premultiply(this.rotation).invert();
+      const dir = this.localAir.copy(direction).applyQuaternion(this.partRotation);
+      const shape = p.def.shape;
+      let extent: number, radius: number;
+      if (shape.kind === 'box') {
+        const { x, y, z } = shape.size;
+        const a = Math.abs(dir.x)*x, b = Math.abs(dir.y)*y, c = Math.abs(dir.z)*z;
+        extent = (a + b + c) * .5;
+        // The corner nearest the flow-normal plane projects farthest from the axis.
+        const nearest = Math.min(Math.abs(a+b-c), Math.abs(a-b+c), Math.abs(-a+b+c));
+        radius = Math.sqrt(Math.max(0, x*x + y*y + z*z - nearest*nearest)) * .5;
+      } else {
+        const radial = Math.hypot(dir.x, dir.z);
+        const end = dir.y * shape.height * .5;
+        extent = Math.max(end + radial * shape.radiusTop, -end + radial * shape.radiusBottom);
+        radius = Math.max(shape.radiusTop, shape.radiusBottom, radial * shape.height * .5);
       }
+      const front = this.point.dot(direction) + extent;
+      if (front <= leading) continue;
+      leading = front;
+      this.face.radius = Math.max(.1, radius);
+      this.face.center.copy(this.point).addScaledVector(direction, extent);
+      this.face.shedding = THREE.MathUtils.smoothstep(p.skinTemperature[faceIndex(dir)], 650, 1350);
     }
-    const hot = this.mat.uniforms.uColorHot.value as THREE.Color;
-    const cool = this.mat.uniforms.uColorCool.value as THREE.Color;
-    hot.setRGB(1, body === 'titan' ? .7 : .55, body === 'mars' ? .6 : .25);
-    cool.setRGB(body === 'mars' ? .65 : 1, .12, body === 'titan' ? .025 : .12);
-    const r = crossRadius * 1.15;
-    const sy = r * (1.4 + 2.5 * k);
-    this.object.scale.set(r, sy, r);
-    this.object.quaternion.setFromUnitVectors(this.axis, airDirInto);
-    // Place the envelope so its front cap (local y = +1) sits just ahead of the vessel and the wake trails behind.
-    this.object.position.copy(airDirInto).multiplyScalar(leading + r * .15 - sy).add(this.frontCenter);
+    const r = this.face.radius;
+    const flux = stagnationHeatFlux(air.density, speed, r, suttonGravesK(air));
+    const strength = THREE.MathUtils.smoothstep(mach, 3, 5) * THREE.MathUtils.clamp((Math.log10(Math.max(flux, 1)) - 4) / 1.5, 0, 1);
+    if (strength < .01) return 0;
+    this.object.visible = true;
+    const u = this.mat.uniforms;
+    u.uIntensity.value = strength;
+    if (!game.get().settings.reduceMotion) u.uTime.value += dt;
+    u.uHot.value.setRGB(1, body === 'titan' ? .65 : .42, body === 'mars' ? .44 : .1);
+    u.uCool.value.setRGB(body === 'mars' ? .65 : 1, .085, body === 'titan' ? .015 : .065);
+    this.object.scale.setScalar(r);
+    this.object.quaternion.setFromUnitVectors(this.axis, direction);
+    this.object.position.copy(this.face.center).addScaledVector(direction, -.1 * r);
+    return strength;
   }
 
   dispose() {

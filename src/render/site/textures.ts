@@ -167,6 +167,15 @@ function padDeckTextureImpl(holeHalf: number, trenchHalf: number): THREE.CanvasT
   soot.addColorStop(1, 'rgba(18,15,12,0)');
   g.fillStyle = soot;
   g.fillRect(0, 0, S, S);
+  // Slabs poured at different times, with darker patches along repaired joints.
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
+    g.fillStyle = r() < 0.5 ? 'rgba(49,43,36,0.09)' : 'rgba(230,225,208,0.08)';
+    g.fillRect(i * 6 * px, j * 6 * px, 6 * px, 6 * px);
+    if (r() < 0.4) {
+      g.fillStyle = 'rgba(60,52,40,0.19)';
+      g.fillRect(i * 6 * px - 5, (j * 6 + r() * 3) * px, 10, (1 + 2 * r()) * px);
+    }
+  }
   // Expansion joints every 6 m.
   g.strokeStyle = 'rgba(40,38,34,0.5)';
   g.lineWidth = 3;
@@ -227,6 +236,44 @@ function padDeckTextureImpl(holeHalf: number, trenchHalf: number): THREE.CanvasT
   g.textBaseline = 'middle';
   g.fillText('LC-1  ·  WSP', 0, 0);
   g.restore();
+  // Recessed steel runoff channels and maintenance hatches. Draw in pad metres.
+  g.save();
+  g.translate(cx, cy);
+  g.scale(px, px);
+  for (let side = 0; side < 4; side++) {
+    g.rotate(Math.PI / 2);
+    for (const sign of [-1, 1]) {
+      const x = sign * 11;
+      g.fillStyle = '#514d47';
+      g.fillRect(x - 3.3, 17.4, 6.6, 0.62);
+      g.fillStyle = '#262829';
+      g.fillRect(x - 3.2, 17.48, 6.4, 0.46);
+      g.fillStyle = '#86817a';
+      for (let k = -31; k <= 31; k++) g.fillRect(x + k * 0.1, 17.48, 0.046, 0.46);
+      g.fillStyle = '#393a3a';
+      g.fillRect(x - 1.4, 18.35, 2.8, 1.5);
+      for (let k = -1; k <= 1; k++) {
+        const left = x + k * 0.91 - 0.42;
+        g.fillStyle = '#797a74';
+        g.fillRect(left, 18.43, 0.84, 1.34);
+        g.fillStyle = '#363737';
+        g.fillRect(left + 0.28, 18.55, 0.28, 0.1);
+      }
+    }
+  }
+  g.restore();
+  // Rubber deposited by service traffic cuts across the paint. Offset the two
+  // wheel paths a little on each pass and leave worn gaps in the bright lines.
+  for (let i = 0; i < 14; i++) {
+    const radius = (11.6 + r() * 1.8) * px;
+    const a = -1.3 + r() * 0.9;
+    g.strokeStyle = 'rgba(38,33,27,0.075)';
+    g.lineWidth = (0.18 + r() * 0.26) * px;
+    for (const track of [radius, radius + 2.4 * px]) {
+      g.beginPath(); g.arc(cx + 3 * px, cy + 2 * px, track, a, a + 1.5 + r()); g.stroke();
+    }
+  }
+  speckle(g, S, 18000, r, 0.32);
   // Tie-down bolts / anchor plates at the corners of the hole.
   g.fillStyle = 'rgba(60,60,62,0.9)';
   for (const sx of [-1, 1]) for (const sy of [-1, 1]) g.fillRect(cx + sx * (holeHalf + 2.2) * px - 0.6 * px, cy + sy * (holeHalf + 2.2) * px - 0.6 * px, 1.2 * px, 1.2 * px);

@@ -413,7 +413,7 @@ function addShroud(def: PartDef, root: THREE.Object3D, yT: number, yB: number) {
     const panel = grp(`shroudPanel${k}`);
     // Same record as fairing panels, so the jettison effect peels them about the lower edge.
     panel.userData.fairingPanel = { azimuth: phi + span / 2, span, radius: rMax, baseY: yB, height: yT - yB };
-    const opts = { segments, phiStart: phi + gap, phiLength: span - 2 * gap, tile: 0.5 };
+    const opts = { segments, phiStart: phi + gap, phiLength: span - 2 * gap, tile: 1 };
     panel.add(mk(weather(lathe(prof, opts), y0, y1, { soot: 0, streaks: 0.12, seed: 11 + k }), M.whitePanel(), 'shroudSkin'));
     panel.add(mk(lathe(inner, opts), M.darkMetal(), 'shroudInner'));
     const rails: THREE.BufferGeometry[] = [];

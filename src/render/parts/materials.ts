@@ -94,9 +94,9 @@ function foil(key: string, color: number): THREE.MeshPhysicalMaterial {
 export const M = {
   // --- white thermal paint family -------------------------------------------------------------
   /** Gloss-white painted aluminium with panel lines, rivets, welds and light grime. */
-  whitePanel: () => paint('whitePanel', 'panel', 0xf4f3ee, { normal: 1, cc: 0.18, ccRough: 0.32, tile: 0.5 }),
+  whitePanel: () => paint('whitePanel', 'panel', 0xf4f3ee, { normal: 1, cc: 0.3, ccRough: 0.24, tile: 0.5 }),
   /** Charcoal painted panels (interstages, adapters, skirts). */
-  charcoalPanel: () => paint('charcoalPanel', 'panel', 0x2f3237, { normal: 1, cc: 0.12, ccRough: 0.3, tile: 0.5 }),
+  charcoalPanel: () => paint('charcoalPanel', 'panel', 0x2f3237, { normal: 1, cc: 0.24, ccRough: 0.27, tile: 0.5 }),
   /** Light-grey airframe panels (wings, fins). */
   greyPanel: () => paint('greyPanel', 'panel', 0xc6c9ce, { normal: 1, cc: 0.15, tile: 0.5 }),
   /** Smooth satin-white composite/paint. */
@@ -125,9 +125,9 @@ export const M = {
 
   // --- metals -----------------------------------------------------------------------------------
   steel: () => metal('steel', 'brushed', 0xdfe2e6, 1, { env: 1, normal: 0.22 }),
-  aluminium: () => metal('aluminium', 'brushed', 0xb9bec6, 1.5, { normal: 0.3 }),
+  aluminium: () => metal('aluminium', 'brushed', 0xb9bec6, 1.15, { normal: 0.34 }),
   titanium: () => metal('titanium', 'brushed', 0x9ea5af, 1.35, { normal: 0.4 }),
-  gunmetal: () => metal('gunmetal', 'metal', 0x737983, 1.2, { normal: 0.4 }),
+  gunmetal: () => metal('gunmetal', 'metal', 0x787f8a, 0.95, { normal: 0.4 }),
   darkMetal: () => metal('darkMetal', 'metal', 0x34373c, 1.4, { normal: 0.4, metal: 0.45 }),
   chrome: () => metal('chrome', 'metal', 0xeef0f3, 0.3, { normal: 0.15 }),
   /** Coloured anodised aluminium (docking hardware, fittings). */
@@ -163,7 +163,7 @@ export const M = {
   thermalGlow: () => get('thermalGlow', () => std({ color: 0x48231b, emissive: 0xff4b12, emissiveIntensity: 0.7, roughness: 0.6 })),
 
   // --- thermal protection -----------------------------------------------------------------------
-  shingle: () => metal('shingle', 'shingle', 0x2a2c30, 1, { normal: 1 }),
+  shingle: () => metal('shingle', 'shingle', 0x464950, 1, { normal: 0.88, metal: 0.68 }),
   heatTiles: () => {
     const t = texSet('tiles');
     return get('heatTiles', () => std({ color: 0xffffff, ...maps(t, 1, 1), roughness: 1, metalness: 0 }));
@@ -175,7 +175,7 @@ export const M = {
 
   // --- glass, composites, cells -------------------------------------------------------------------
   glass: () =>
-    get('glass', () => phys({ color: 0x0b1622, roughness: 0.04, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.2, ior: 1.46 })),
+    get('glass', () => phys({ color: 0x13314b, roughness: 0.06, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.035, envMapIntensity: 1.65, ior: 1.46 })),
   solarCells: () => {
     const t = texSet('solar');
     return get('solarCells', () => phys({ color: 0xffffff, ...maps(t, 1, 1), roughness: 1, metalness: 1, clearcoat: 0.8, clearcoatRoughness: 0.06 }));

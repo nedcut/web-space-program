@@ -201,6 +201,12 @@ export class ParticlePool {
     this.markDirty(i);
     return i;
   }
+  /** Preserve spark fading and width. Smoke columns have their own joint and expansion rules. */
+  setStreak(index: number, offset: Vec3) {
+    const k = index * 4;
+    this.segments[k] = offset.x; this.segments[k+1] = offset.y; this.segments[k+2] = offset.z;
+    this.markDirty(index);
+  }
   /** Stretch a particle into a segment ending `offset` metres away at a node `delay` s younger (trail heads). */
   setSegment(index: number, offset: Vec3, delay: number, opacity?: number, seed?: Vec3) {
     const k = index * 4;

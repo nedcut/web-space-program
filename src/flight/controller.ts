@@ -44,7 +44,6 @@ import { canControlFrom, freeSeats, gearState, groupBindings, lightOn, neutralIn
 import type { ActionGroupId, PartActionId } from '../sim/vessel/types';
 import type { FlightTweaks, SasMode, VesselCommand, VesselState } from '../sim/vessel/runtime';
 import { pickPartAlongRay, partWorldPosition } from './partPick';
-import { stagnationHeatFlux } from '../sim/vessel/heating';
 import { fairingShellMass } from '../sim/vessel/fairing';
 import type { CraftDef } from '../sim/vessel/types';
 import { getTutorial } from '../tutorial/runtime';
@@ -303,7 +302,7 @@ export class FlightController {
     const q = getQuality(quality);
     setPartDetail(q.partDetail);
     this.lighting = new FlightLighting(this.scene, this.pipeline.renderer, universe, q);
-    this.effects = new FlightFx(getQuality(quality).particleQuality);
+    this.effects = new FlightFx(getQuality(quality).particleQuality, this.reentry.face);
     this.scene.add(this.condensation.object, this.surfaceDust.mesh);
     this.scene.add(this.effects.root, this.reentry.object, this.flags.root);
     // The pipeline was just built from these settings; do not rebuild it on the first frame.
@@ -401,9 +400,11 @@ export class FlightController {
           const diameter = shape?.kind === 'box' ? Math.max(shape.size.x,shape.size.z) : shape ? Math.max(shape.radiusTop,shape.radiusBottom)*2 : 2.5;
           const propellant = part ? Math.max(0,part.mass-part.def.dryMass) : 0;
           const size = explosionDiameter(part?.mass ?? 1000,propellant,diameter);
-          this.effects.burst(this.effectPosition, e.type !== 'partDestroyed', vessel.state.velocity,size);
+          const burnup = e.type === 'partDestroyed' && e.reason === 'overheat';
+          if (burnup) this.effects.burnUp(this.effectPosition, vessel.state.velocity, this.world.surfaceVelocity(vessel), diameter);
+          else this.effects.burst(this.effectPosition, e.type !== 'partDestroyed', vessel.state.velocity,size);
           const geometry = e.type === 'partDestroyed' ? view?.debrisGeometry(e.partUid) : undefined;
-          if (geometry) this.effects.debris.emit(geometry,this.effectPosition,vessel.state.velocity,size);
+          if (geometry) this.effects.debris.emit(geometry,this.effectPosition,vessel.state.velocity,size,6,burnup);
 
         }
       }
@@ -1308,15 +1309,10 @@ export class FlightController {
     // Re-entry plasma on the active vessel.
     const airVel = this.world.surfaceVelocity(wv);
     const airSpeed = length(airVel);
-    const flux = stagnationHeatFlux(air.density, airSpeed, Math.max(0.3, wv.state.cache.boundingRadius * 0.4));
-    if (airSpeed > 1) {
-      const d = normalize(airVel);
-      this.reentry.update(flux, new THREE.Vector3(d.x, d.y, d.z), wv.state.cache.boundingRadius, this.elapsed, wv.state, wv.body);
-    } else this.reentry.update(0, new THREE.Vector3(0, 1, 0), 1, this.elapsed);
     // No weather/humidity simulation exists: dense Earth air is a conservative visual proxy.
     this.effectPosition.set(airVel.x,airVel.y,airVel.z).normalize();
     this.condensation.update(airSpeed/Math.max(1,air.speedOfSound),wv.body==='earth'?Math.min(1,air.density/.8):0,Math.min(4,wv.state.cache.boundingRadius*.3),this.effectPosition);
-    this.reentryHeat = Math.min(1, Math.max(0, (Math.log10(Math.max(flux, 1)) - 4.0) / 1.5));
+    this.reentryHeat = this.reentry.update(air, airSpeed, this.effectPosition, this.paused || this.photo.active ? 0 : dt, wv.state, wv.body);
 
     // Camera
     if (this.photo.active) this.photo.update(photoDt);
@@ -1369,7 +1365,7 @@ export class FlightController {
     } else this.site?.hide();
     this.planets.update({ t, origin, camera, sunPos, dt, focusBody: wv.body, viewportHeight: this.pipeline.lodViewportHeight, switchViewportHeight: this.pipeline.lodSwitchViewportHeight });
     this.lighting.update(wv, origin, bodyState.position, groundAltitude, air.density,
-      camera, this.planets.sunlight(origin, sunPos), this.nightVision, this.pipeline.pixelRatio, this.effects);
+      camera, this.planets.sunlight(origin, sunPos), this.nightVision, this.pipeline.pixelRatio, this.effects, this.site?.root);
     prof.add('planets', t0);
     t0 = prof.now();
     // The scene opts out of the renderer's automatic pass (see flightScene): update once, then decide shadows.

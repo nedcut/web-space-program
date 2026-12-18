@@ -1,0 +1,51 @@
+import * as THREE from 'three';
+import { expect, it } from 'vitest';
+import { PART_CATALOG } from '../src/data/parts';
+import { buildOrbiter } from '../src/editor/stockCrafts';
+import { DebrisPool } from '../src/render/fx/DebrisPool';
+import { ReentryFx } from '../src/render/vessel/ReentryFx';
+import { buildVessel } from '../src/sim/vessel';
+
+it('anchors the shock ahead of the incoming face and only sheds hot material from that face', () => {
+  const vessel = buildVessel(buildOrbiter(), PART_CATALOG);
+  const shield = vessel.parts.find(p => p.def.modules.some(m => m.type === 'heatShield'))!;
+  vessel.parts = [shield];
+  vessel.com = { ...shield.position };
+  vessel.orientation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1), Math.PI/2);
+  const dir = new THREE.Vector3(0,-1,0).applyQuaternion(new THREE.Quaternion().copy(shield.rotation)).applyQuaternion(vessel.orientation);
+  const air = { pressure: 2200, density: .035, temperature: 220, speedOfSound: 300 };
+  const fx = new ReentryFx();
+  shield.skinTemperature.fill(300);
+  shield.skinTemperature[2] = 1400;
+  expect(fx.update(air, 3000, dir, .1, vessel, 'earth')).toBeGreaterThan(.5);
+  expect(fx.face.shedding).toBe(0);
+  shield.skinTemperature[3] = 1400;
+  fx.update(air, 3000, dir, .1, vessel, 'earth');
+  expect(fx.face.shedding).toBe(1);
+  fx.object.updateMatrixWorld();
+  const cap = new THREE.Vector3(0,.42,0).applyMatrix4(fx.object.matrixWorld);
+  expect(cap.dot(dir)).toBeGreaterThan(fx.face.center.dot(dir));
+  expect(cap.clone().cross(dir).length()).toBeLessThan(1e-6);
+  expect(fx.update({ ...air, density: 0 }, 7600, dir, .1, vessel, 'earth')).toBe(0);
+  expect(fx.object.visible).toBe(false);
+  expect(fx.update({ ...air, density: 1 }, 800, dir, .1, vessel, 'earth')).toBe(0);
+  fx.dispose();
+});
+
+it('slows hot fragments relative to the moving air and lets them cool before expiry', () => {
+  const pool = new DebrisPool(), geometry = new THREE.BoxGeometry();
+  const air = new THREE.Vector3(30000, 0, 0), zero = new THREE.Vector3(), up = new THREE.Vector3(0,1,0);
+  pool.emit(geometry, zero, new THREE.Vector3(38000,0,0), 10, 1, true);
+  const piece = pool.root.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  expect(piece.material.emissive.r).toBeGreaterThan(1);
+  pool.applyDrag(.5, .1, air);
+  const origin = air.clone().multiplyScalar(.5);
+  pool.update(origin,.5,zero,origin,up,10000,air);
+  expect(piece.position.x).toBeGreaterThan(0);
+  expect(piece.position.x).toBeLessThan(1000);
+  pool.update(origin,1.5,zero,origin,up,10000,air);
+  expect(piece.visible).toBe(true);
+  expect(piece.material.emissive.r).toBe(0);
+  pool.dispose();
+  geometry.dispose();
+});

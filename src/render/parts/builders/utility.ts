@@ -137,7 +137,7 @@ export function buildHeatShield(def: PartDef): THREE.Object3D {
   const yEdge = yB + h * 0.35;
   root.add(
     mk(
-      charShield(lathe([[0, yB], [rb * 0.5, yB + h * 0.07], [rb * 0.82, yB + h * 0.18], [rb * 0.97, yB + h * 0.29], [rb, yEdge]], { segments: 64, tile: 0.5 }), rb, 6),
+      charShield(lathe([[0, yB], [rb * 0.8, yB], [rb * 0.9, yB + h * 0.04], [rb * 0.97, yB + h * 0.16], [rb, yEdge]], { segments: 64, tile: 0.5 }), rb, 6),
       M.heatTiles(),
       'tiles',
     ),
@@ -145,7 +145,7 @@ export function buildHeatShield(def: PartDef): THREE.Object3D {
   root.add(mk(charShield(lathe([[rb, yEdge], [rb, yB + h * 0.6], [r, yT - h * 0.15], [r, yT - h * 0.15]], { segments: 64 }), rb, 7), M.ablator(), 'sidewall'));
   root.add(
     mk(
-      lathe([[r, yT - h * 0.15], [r, yT - 0.006], [r * 0.97, yT], [r * 0.97, yT], [r * 0.85, yT], [r * 0.83, yT - 0.01], [0, yT - 0.01]], { segments: 64 }),
+      lathe([[r, yT - h * 0.15], [r, yT - 0.006], [r * 0.97, yT], [r * 0.97, yT], [r * 0.65, yT], [r * 0.63, yT - 0.01], [0, yT - 0.01]], { segments: 64 }),
       M.gunmetal(),
       'carrier',
     ),
