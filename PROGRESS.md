@@ -18,6 +18,9 @@ _Last updated: 2026-10-15_
   flight assist and warp. Saves, craft sharing, photography, flight records,
   science, research, communications, mining and optional precise gravity exist.
   Earth uses measured geography, imagery and biomes; Saturn has rings and moons.
+- **Real Earth flights** encounter wind shear and gentle gusts below 35 km. Open Flight data
+  (Shift+F3) → Surface & atmosphere for wind speed, the direction it comes from and true airspeed.
+  The navball's Surface speed still measures motion over the ground.
 - **Checks:** 2,001 tests across 214 files (2,000 passed, one skipped locally). Lint, TypeScript, the full
   headless suite and production build run on
   every push and pull request. CI evidence and hosting checks: [shipping report](docs/SHIPPING.md).

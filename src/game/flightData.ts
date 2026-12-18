@@ -35,7 +35,11 @@ export function flightData(w: World, v: WorldVessel, stages: StageDeltaV[], pred
   const lit = active.some(p => !p.engine?.flamedOut);
   const currentThrust = active.reduce((sum, p) => sum + (p.engine?.thrust ?? 0), 0);
   const maxThrust = stage?.thrust ?? 0;
-  const vel = w.surfaceVelocity(v), local = qRotate(qConj(st.orientation), vel);
+  const env = u.createEnvironment(() => v.body), atmosphere = env.air(st.position, w.ut);
+  const air = atmosphere.sample;
+  const wind = atmosphere.surfaceVelocity && sub(atmosphere.windVelocity, atmosphere.surfaceVelocity);
+  const vel = wind ? sub(st.velocity, atmosphere.windVelocity) : w.surfaceVelocity(v);
+  const local = qRotate(qConj(st.orientation), vel);
   const up = normalize(rs.position), pole = qRotate(u.ephem.bodyRotation(v.body, w.ut), v3(0, 0, 1));
   let east = normalize(cross(pole, up));
   if (length(east) < 1e-8) east = normalize(cross(v3(1, 0, 0), up));
@@ -57,7 +61,14 @@ export function flightData(w: World, v: WorldVessel, stages: StageDeltaV[], pred
     phase = phaseAngle(a.position, t.position, cross(a.position, a.velocity));
   }
   const dt = (n: number) => Number.isFinite(n) ? formatDuration(n) : '—';
-  const env = u.createEnvironment(() => v.body), air = env.air(st.position, w.ut).sample;
+  const windRows: [string, string][] = [];
+  if (wind) {
+    // Meteorological direction is where the wind comes FROM, clockwise from true north.
+    const from = Math.round(Math.atan2(-dot(wind, east), -dot(wind, north)) * 180 / Math.PI + 360) % 360;
+    const speed = length(wind);
+    windRows.push(['Wind', speed < 0.05 ? 'Calm' : `${speed.toFixed(1)} m/s from ${String(from).padStart(3, '0')}°`],
+      ['True airspeed', `${length(vel).toFixed(1)} m/s`]);
+  }
   const rate = env.radiation?.(st.position, w.ut) ?? 0;
   return [
     { title: 'Hazards', rows: [
@@ -76,6 +87,7 @@ export function flightData(w: World, v: WorldVessel, stages: StageDeltaV[], pred
       ['Next node burn', node ? dt(stageBurnTime(stages, st.nextStage + (lit ? 1 : 0), Math.hypot(node.prograde, node.normal, node.radial), NODE_STAGE_PAUSE, lit)) : '—'],
     ] },
     { title: 'Surface & atmosphere', rows: [
+      ...windRows,
       ['Ballistic impact', predictions.impact ? dt(predictions.impact.time - w.ut) : '—'],
       ['Impact speed (no drag)', predictions.impact ? formatSpeed(predictions.impact.speed) : '—'],
       ['Burn start altitude', suicide ? formatDistance(suicide.startAltitude) : '—'],

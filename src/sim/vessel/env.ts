@@ -26,6 +26,8 @@ export interface AirSample {
   sample: AtmosphereSample;
   /** Velocity of the air mass (co-rotation + wind), inertial frame. */
   windVelocity: Vec3;
+  /** Co-rotation alone at the sample point. Defaults to windVelocity in calm air. */
+  surfaceVelocity?: Vec3;
 }
 
 /**
@@ -40,7 +42,7 @@ export interface Environment {
   regolithConcentration?(pos: Vec3, t: number): number;
   /** Gravitational acceleration at an inertial position (m/s^2). */
   gravity(posInertial: Vec3, t: number): Vec3;
-  /** Atmosphere sample + air velocity (body rotation co-rotation) at a position. */
+  /** Atmosphere sample + air velocity (co-rotation + wind) at a position. */
   air(posInertial: Vec3, t: number): AirSample;
   /** Ground under the position (terrain or ocean surface), or null if there is no surface (gas giant / far away). */
   ground(posInertial: Vec3, t: number): GroundSample | null;
