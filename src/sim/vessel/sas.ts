@@ -32,8 +32,10 @@ export function sasTargetDirection(v: VesselState, mode: SasMode, input: Control
   const r = ref ? sub(v.position, ref.position) : scale(env.gravity(v.position, t), -1);
   let vel: Vec3;
   const refMode = input.sasReference ?? 'orbit';
-  if (refMode === 'surface') vel = sub(v.velocity, env.air(v.position, t).windVelocity);
-  else if (refMode === 'target' && input.target) vel = sub(v.velocity, input.target.velocity);
+  if (refMode === 'surface') {
+    const air = env.air(v.position, t);
+    vel = sub(v.velocity, air.surfaceVelocity ?? air.windVelocity);
+  } else if (refMode === 'target' && input.target) vel = sub(v.velocity, input.target.velocity);
   else vel = ref ? sub(v.velocity, ref.velocity) : v.velocity;
   const hvec = cross(r, vel);
   const nz = (a: Vec3) => (length(a) > 1e-12 ? normalize(a) : null);

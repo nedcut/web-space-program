@@ -138,7 +138,11 @@ export function stepVessel(v: VesselState, input: ControlInput, env: Environment
       const absolute = (p: Vec3, time: number) => add(p, ref(time).position);
       const localEnv: Environment = {
         gravity: (p, time) => env.gravity(absolute(p, time), time),
-        air: (p, time) => { const a = env.air(absolute(p, time), time); return { ...a, windVelocity: sub(a.windVelocity, ref(time).velocity) }; },
+        air: (p, time) => {
+          const a = env.air(absolute(p, time), time), velocity = ref(time).velocity;
+          return { sample: a.sample, windVelocity: sub(a.windVelocity, velocity),
+            surfaceVelocity: a.surfaceVelocity && sub(a.surfaceVelocity, velocity) };
+        },
         ground: (p, time) => { const g = env.ground(absolute(p, time), time); return g ? { ...g,
           surfacePoint: sub(g.surfacePoint, ref(time).position), surfaceVelocity: sub(g.surfaceVelocity, ref(time).velocity) } : null; },
         clearOfGround: env.clearOfGround && ((p, time, margin) => env.clearOfGround!(absolute(p, time), time, margin)),

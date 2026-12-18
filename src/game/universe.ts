@@ -1,3 +1,4 @@
+import { earthWind, WIND_CEILING } from '../sim/atmosphere/wind';
 import { createGravityModel } from '../sim/orbit/nbody';
 import { hazardAtmosphere, radiationRate, sunExposure } from '../sim/hazards/environment';
 import { generateAsteroidField, asteroidState, asteroidDefinition } from '../sim/bodies/asteroidField';
@@ -108,6 +109,13 @@ export class Universe {
     };
   }
 
+  /** Ground-relative wind in inertial axes. rel is body-centred, in inertial axes. */
+  windAt(id: string, rel: Vec3, altitude: number, t: number): Vec3 | undefined {
+    if (this.preset !== 'real' || id !== 'earth' || altitude >= WIND_CEILING) return;
+    const fixed = this.ephem.toBodyFixed(id, rel, t);
+    return this.ephem.fromBodyFixed(id, earthWind(fixed, altitude, t), t);
+  }
+
   /**
    * Environment for the vessel sim. `dominant` is re-evaluated by the world each tick (cheap getter here)
    * so queries inside one integration step are consistent.
@@ -160,8 +168,9 @@ export class Universe {
         const rel = sub(pos, bs.position);
         const alt = length(rel) - b.radius;
         const sample = hazardAtmosphere(b, alt);
-        const wind = add(bs.velocity, self.ephem.surfaceVelocity(id, rel, t));
-        return { sample, windVelocity: wind };
+        const surfaceVelocity = add(bs.velocity, self.ephem.surfaceVelocity(id, rel, t));
+        const wind = self.windAt(id, rel, alt, t);
+        return wind ? { sample, surfaceVelocity, windVelocity: add(surfaceVelocity, wind) } : { sample, windVelocity: surfaceVelocity };
       },
       ground(pos, t) {
         const id = getDominant();

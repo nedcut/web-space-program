@@ -50,6 +50,7 @@ export class FlightFx {
   private readonly point = new THREE.Vector3();
   private readonly velocity = new THREE.Vector3();
   private readonly up = new THREE.Vector3();
+  private readonly groundVelocity = new THREE.Vector3();
   private readonly ambientVelocity = new THREE.Vector3();
   private readonly nozzle = new THREE.Vector3();
   private readonly engineRotation = new THREE.Quaternion();
@@ -105,7 +106,7 @@ export class FlightFx {
       this.pool.emit(position,this.velocity,this.clock,.6,.6,1,steam);
     }
   }
-  update(v: VesselState, origin: Vec3, bodyPosition: Vec3, bodyVelocity: Vec3, body: string, altitude: number, density: number, heat: number, airVelocity: Vec3, dt: number, pixelScale: number, simulationTime: number, palette: readonly [number, number, number][], gravity = body==='moon'?1.62:9.81) {
+  update(v: VesselState, origin: Vec3, bodyPosition: Vec3, bodyVelocity: Vec3, body: string, altitude: number, density: number, heat: number, airVelocity: Vec3, dt: number, pixelScale: number, simulationTime: number, palette: readonly [number, number, number][], gravity = body==='moon'?1.62:9.81, surfaceVelocity = airVelocity) {
     const elapsed = this.lastUt === undefined ? Math.max(0,dt) : Math.max(0,simulationTime-this.lastUt);
     const teleported = this.lastUt !== undefined && this.lastOrigin.distanceToSquared(origin)>1e12;
     this.lastUt = simulationTime; this.lastOrigin.copy(origin);
@@ -117,6 +118,7 @@ export class FlightFx {
     this.up.copy(v.position).sub(bodyPosition).normalize();
     this.gravity.copy(this.up).multiplyScalar(-gravity);
     this.rotation.set(v.orientation.x,v.orientation.y,v.orientation.z,v.orientation.w);
+    this.groundVelocity.copy(v.velocity).sub(surfaceVelocity);
     this.ambientVelocity.copy(v.velocity).sub(airVelocity);
     // On a stationary surface this includes body rotation as well as orbital translation.
     if (!Number.isFinite(this.ambientVelocity.x)) this.ambientVelocity.copy(bodyVelocity);
@@ -203,7 +205,7 @@ export class FlightFx {
         this.velocity.copy(this.ambientVelocity).addScaledVector(this.up,1);
         this.velocity.addScaledVector(this.tangent,(this.random()-.5)*8).addScaledVector(this.bitangent,(this.random()-.5)*8);
         // Only moving contact produces dust; parked vessels remain quiet.
-        if(Math.hypot(airVelocity.x,airVelocity.y,airVelocity.z)>1) this.pool.emit(this.point,this.velocity,this.clock,3,2,.8,dust);
+        if(Math.hypot(surfaceVelocity.x,surfaceVelocity.y,surfaceVelocity.z)>1) this.pool.emit(this.point,this.velocity,this.clock,3,2,.8,dust);
       }
     }
     if(heat>.08) for(let i=0;i<count;i++) {
@@ -211,8 +213,8 @@ export class FlightFx {
       this.velocity.copy(v.velocity).addScaledVector(airVelocity,-.22);
       this.pool.emit(this.point,this.velocity,this.clock,.25+this.random()*.5,.15+this.random()*.4,0,body==='titan'?fire:spark);
     }
-    this.debris.update(origin,step,this.gravity,v.position,this.up,altitude,this.ambientVelocity);
-    this.fairingPanels.update(origin,step,this.gravity,v.position,this.up,altitude,this.ambientVelocity,density);
+    this.debris.update(origin,step,this.gravity,v.position,this.up,altitude,this.groundVelocity);
+    this.fairingPanels.update(origin,step,this.gravity,v.position,this.up,altitude,this.ambientVelocity,density,this.groundVelocity);
     this.flash *= Math.exp(-step*8);
     this.flashPosition.addScaledVector(this.flashVelocity,step);
     const lit = this.flash>.001;

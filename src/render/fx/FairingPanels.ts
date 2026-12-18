@@ -73,7 +73,7 @@ export class FairingPanels {
   }
 
   /** `ambientVelocity` is the local air's world velocity; `density` in kg/m³ slows panels relative to it. */
-  update(origin: Vec3, dt: number, gravity: THREE.Vector3, groundPosition: Vec3, up: THREE.Vector3, altitude: number, ambientVelocity: Vec3, density: number) {
+  update(origin: Vec3, dt: number, gravity: THREE.Vector3, groundPosition: Vec3, up: THREE.Vector3, altitude: number, ambientVelocity: Vec3, density: number, groundVelocity = ambientVelocity) {
     if (!this.live) return;
     for (const s of this.slots) {
       if (s.remaining <= 0) continue;
@@ -89,7 +89,7 @@ export class FairingPanels {
       if (h < 0.3) {
         // Come to rest on the ground in its moving frame.
         s.position.addScaledVector(up, 0.3 - h);
-        s.velocity.set(ambientVelocity.x, ambientVelocity.y, ambientVelocity.z);
+        s.velocity.set(groundVelocity.x, groundVelocity.y, groundVelocity.z);
         s.spin.multiplyScalar(0.5);
       }
       const w = s.spin.length();

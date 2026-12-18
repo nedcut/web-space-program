@@ -1264,7 +1264,8 @@ export class FlightController {
     const bodyState = u.ephem.getBodyState(wv.body, t);
     const sunPos = u.ephem.getBodyState(u.sunId, t).position;
     const sunDir = normalize(sub(sunPos, origin));
-    const air = sampleAtmosphere(u.body(wv.body).atmosphere, length(sub(origin, bodyState.position)) - u.body(wv.body).radius, u.body(wv.body).surfaceGravity);
+    const rel = sub(origin, bodyState.position), altitude = length(rel) - u.body(wv.body).radius;
+    const air = sampleAtmosphere(u.body(wv.body).atmosphere, altitude, u.body(wv.body).surfaceGravity);
 
     for (const label of this.playerLabels.values()) label.style.display = 'none';
     let t0 = prof.now();
@@ -1306,7 +1307,9 @@ export class FlightController {
     t0 = prof.now();
 
     // Re-entry plasma on the active vessel.
-    const airVel = this.world.surfaceVelocity(wv);
+    const surfaceVel = this.world.surfaceVelocity(wv);
+    const wind = u.windAt(wv.body, rel, altitude, t);
+    const airVel = wind ? sub(surfaceVel, wind) : surfaceVel;
     const airSpeed = length(airVel);
     const flux = stagnationHeatFlux(air.density, airSpeed, Math.max(0.3, wv.state.cache.boundingRadius * 0.4));
     if (airSpeed > 1) {
@@ -1320,11 +1323,11 @@ export class FlightController {
 
     // Camera
     if (this.photo.active) this.photo.update(photoDt);
-    else this.cameraRig.update(wv, origin, bodyState, airVel, t, dt, this.paused, this.uiHidden, this.viewport.height, this.site);
+    else this.cameraRig.update(wv, origin, bodyState, surfaceVel, t, dt, this.paused, this.uiHidden, this.viewport.height, this.site);
     const camera = this.cam.camera;
     this.hatchMarker.update(this.world.vessels, origin, camera, this.viewport.width, this.viewport.height, !this.uiHidden && !this.photo.active);
     const groundAltitude = u.surfaceInfo(wv.body, wv.state.position, t).heightAboveTerrain;
-    this.effects.update(wv.state, origin, bodyState.position, bodyState.velocity, wv.body, groundAltitude, air.density, this.reentryHeat, airVel, this.paused ? 0 : dt, this.pipeline.renderer.domElement.height, t, u.body(wv.body).surface.colors, u.body(wv.body).surfaceGravity);
+    this.effects.update(wv.state, origin, bodyState.position, bodyState.velocity, wv.body, groundAltitude, air.density, this.reentryHeat, airVel, this.paused ? 0 : dt, this.pipeline.renderer.domElement.height, t, u.body(wv.body).surface.colors, u.body(wv.body).surfaceGravity, surfaceVel);
     this.effects.rcs(wv.state,this.rcsOn,this.input.state);
     this.surfaceDust.update(wv.state, origin, bodyState.position, groundAltitude, air.density, wv.body === 'earth' ? undefined : u.body(wv.body).surface.colors[1] ?? u.body(wv.body).surface.colors[0], this.sunDirScratch.set(sunDir.x, sunDir.y, sunDir.z), t, this.paused ? 0 : dt);
     prof.add('fx', t0);

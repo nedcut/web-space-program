@@ -37,7 +37,7 @@ export function flatEarthEnv(o: FlatEarthOptions = {}): Environment {
     gravity: () => ({ x: 0, y: 0, z: -g }),
     air: (pos) => {
       const f = isFinite(H) ? Math.exp(-Math.max(0, pos.z) / H) : 1;
-      return { sample: { pressure: p0 * f, density: rho0 * f, temperature: T, speedOfSound: a }, windVelocity: { ...wind } };
+      return { sample: { pressure: p0 * f, density: rho0 * f, temperature: T, speedOfSound: a }, windVelocity: { ...wind }, surfaceVelocity: { x: 0, y: 0, z: 0 } };
     },
     ground: (pos) =>
       surface === 'none'
