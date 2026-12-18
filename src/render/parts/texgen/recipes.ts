@@ -9,7 +9,7 @@
  */
 import { Field, cavityAO, clamp01, fbm, fract, gridDist, grayImg, hash2, mix, normalImg, ormImg, rgbImg, ridge, ridged, smooth, sstep, vnoise, voronoi, type Img } from './noise';
 
-export const TEX_VERSION = 12;
+export const TEX_VERSION = 13;
 
 export type Channel = 'albedo' | 'normal' | 'orm' | 'emissive';
 export type TexData = Partial<Record<Channel, Img>>;
@@ -37,7 +37,6 @@ export interface Recipe {
  */
 function panel(): TexData {
   const N = 1024;
-  const M = 2; // metres per tile
   const cell = (u: number, v: number) => {
     const col = Math.floor(u * 4) & 3;
     const vv = v + (col & 1 ? 0.25 : 0);
@@ -49,13 +48,13 @@ function panel(): TexData {
     return { col, row, fu, fv, du, dv, id: col * 2 + row };
   };
   const rivets = (c: ReturnType<typeof cell>) => {
-    const r = 0.0035;
+    const r = 0.005;
     // rows 16 mm either side of each seam, 45 mm pitch
     const along = (d: number, t: number, len: number) => {
       const dd = Math.abs(d - 0.016);
       if (dd > r) return 0;
       const q = (fract((t * len) / 0.045) - 0.5) * 0.045;
-      const dist = Math.hypot(dd, q);
+      const dist = Math.sqrt(dd * dd + q * q);
       return dist < r ? smooth(1 - dist / r) : 0;
     };
     return Math.max(along(c.du, c.fv, 1), along(c.dv, c.fu, 0.5));
@@ -74,59 +73,67 @@ function panel(): TexData {
     const y = Math.min(c.fv, 1 - c.fv) * 1;
     return Math.min(x - 0.045, y - 0.06); // >0 inside the plate
   };
-  const height = new Field(N, N).fill((u, v) => {
+  const height = new Field(N, N);
+  const rough = new Field(N, N);
+  const metal = new Field(N, N);
+  // Compute the paint, relief and packed material channels at the same time so
+  // each channel uses the same fastener footprint and streaks at no extra sampling cost.
+  const albedo = rgbImg(N, N, (u, v, out, x, y) => {
+    const i = y * N + x;
     const c = cell(u, v);
     const sd = Math.min(c.du, c.dv);
-    let h = 0.05 * Math.pow(Math.sin(Math.PI * c.fu) * Math.sin(Math.PI * c.fv), 0.4); // oil-canning
+    let h = 0.05 * Math.sqrt(16 * c.fu * (1 - c.fu) * c.fv * (1 - c.fv)); // oil-canning
     h -= 0.7 * ridge(sd, 0.0045);
     h += 0.12 * ridge(Math.abs(sd - 0.008), 0.003);
-    h += 0.3 * rivets(c);
+    let stud = rivets(c);
+    // Low-profile fasteners with a narrow ring of recessed sealant.
+    h += 0.23 * stud - 0.08 * ridge(Math.abs(stud - 0.25), 0.24);
     const d = doubler(c);
     if (d > 0 && d < 1) h += 0.06 * sstep(0, 0.004, d);
     const hd = hatch(c);
     h -= 0.5 * ridge(Math.abs(hd), 0.0025);
     if (hd < 0) h += 0.025;
-    if (c.id === 5)
-      for (const [px, py] of [[-0.07, -0.09], [0.07, -0.09], [-0.07, 0.09], [0.07, 0.09], [0, -0.09], [0, 0.09]]) {
-        const dd = Math.hypot((c.fu - 0.5) * 0.5 - px, (c.fv - 0.32) - py);
-        if (dd < 0.005) h += 0.35 * smooth(1 - dd / 0.005) - (dd < 0.0015 ? 0.3 : 0);
+    if (c.id === 5) {
+      // Six hatch screws in two rows. Only the closest can affect this texel.
+      const dy = Math.abs(Math.abs(c.fv - 0.32) - 0.09);
+      if (dy < 0.006) {
+        const x = Math.abs(c.fu - 0.5) * 0.5;
+        const dd = Math.hypot(Math.min(x, Math.abs(x - 0.07)), dy);
+        if (dd < 0.006) {
+          stud = smooth(1 - dd / 0.006);
+          h += 0.35 * stud - (dd < 0.002 ? 0.3 : 0);
+        }
       }
-    h += 0.01 * fbm(u, v, 48, 3, 3) * M;
-    return h;
-  });
-  const grime = new Field(N, N);
-  const chip = new Field(N, N);
-  const tone = new Field(N, N);
-  const albedo = rgbImg(N, N, (u, v, out, x, y) => {
-    const c = cell(u, v);
-    const i = y * N + x;
-    const sd = Math.min(c.du, c.dv);
+    }
+    height.data[i] = h + 0.018 * vnoise(u * 96, v * 96, 96, 96, 3);
     const pt = hash2(c.id, 7, 811);
     const warm = (hash2(c.id, 9, 812) - 0.5) * 0.035;
-    tone.data[i] = pt;
     // streaks fall from the seam at the top of each panel (+v is up the part)
     const below = (1 - c.fv) * 1;
     const fall = Math.exp(-below * 2.4);
-    const streak = sstep(0.52, 0.86, fbm(u, v, 96, 3, 11, 3)) * (0.25 + 0.75 * fall);
-    const smudge = sstep(0.5, 0.82, fbm(u, v, 6, 4, 5));
+    const streak = sstep(0.52, 0.86, fbm(u, v, 96, 2, 11, 3)) * (0.25 + 0.75 * fall);
+    const variation = fbm(u, v, 6, 3, 5);
+    const smudge = sstep(0.5, 0.82, variation);
     const g = clamp01(streak * 0.6 + smudge * 0.35);
-    grime.data[i] = g;
     const ch = sd < 0.012 && fbm(u, v, 96, 3, 91) > 0.8 ? 1 : 0;
-    chip.data[i] = ch;
+    const head = sstep(0.02, 0.28, stud);
+    metal.data[i] = Math.max(ch, head * 0.65);
+    rough.data[i] = 0.23 + 0.16 * pt + 0.11 * smudge + 0.16 * g - 0.08 * head + 0.15 * ridge(sd, 0.012);
     if (ch) {
       out[0] = 0.6; out[1] = 0.61; out[2] = 0.63;
       return;
     }
-    let k = (0.85 + 0.15 * pt) * (1 - 0.035 * fbm(u, v, 8, 3, 7));
-    k *= 1 - 0.13 * g;
-    k *= 1 - 0.42 * ridge(sd, 0.006) - 0.08 * ridge(sd, 0.02);
-    const hd = hatch(c);
-    k *= 1 - 0.3 * ridge(Math.abs(hd), 0.004);
+    let k = (0.85 + 0.15 * pt) * (1 - 0.035 * variation);
+    k *= 1 - 0.16 * g - head * 0.32;
+    k *= 1 - 0.58 * ridge(sd, 0.005) - 0.12 * ridge(sd, 0.018);
+    k *= 1 - 0.6 * ridge(Math.abs(hd), 0.004);
+    // Dark doubler perimeter and a slight change of paint batch inside each patch.
+    if (d < 1) k *= 1 - 0.3 * ridge(Math.abs(d), 0.003) - 0.035 * sstep(0, 0.004, d);
     // stencilled data blocks: rows of small ink marks on some panels
     if (hash2(c.id, 5, 813) > 0.5) {
       // fine stencil lines: 9 mm caps, 3.5 mm stroke rhythm, word gaps
       const lx = c.fu * 0.5 - 0.06;
-      const ly = (c.fv - 0.88) * 1;
+      const ly = c.fv - 0.76;
       if (lx > 0 && lx < 0.16 && ly > -0.05 && ly < 0.0) {
         const rowI = Math.floor(-ly / 0.016);
         const fy = fract(-ly / 0.016);
@@ -143,11 +150,7 @@ function panel(): TexData {
     out[2] = k * (0.985 - warm) - 0.025 * g;
   });
   const ao = cavityAO(height, 3, 1.6, 0.62);
-  const rough = new Field(N, N).fill((u, v, x, y) => {
-    const i = y * N + x;
-    return 0.24 + 0.2 * tone.data[i] + 0.06 * fbm(u, v, 16, 4, 21) + 0.25 * grime.data[i] - 0.1 * chip.data[i];
-  });
-  return { albedo, normal: normalImg(height, 2.6), orm: ormImg(ao, rough, chip, N, N) };
+  return { albedo, normal: normalImg(height, 2.4), orm: ormImg(ao, rough, metal, N, N) };
 }
 
 /**
@@ -167,15 +170,15 @@ function foam(): TexData {
   const albedo = rgbImg(N, N, (u, v, out) => {
     const a = fbm(u, v, 3, 4, 51);
     const b = fbm(u, v, 14, 3, 52);
-    const tan = sstep(0.35, 0.8, a * 0.7 + b * 0.3);
+    const tan = sstep(0.28, 0.86, a * 0.55 + b * 0.45);
     const light = sstep(0.55, 0.85, fbm(u, v, 6, 3, 53));
     // overlapping spray passes: soft horizontal bands with wavy edges, alternately richer and paler
-    const pass = Math.sin((v * 5 + 0.7 * fbm(u, v, 3, 3, 55)) * Math.PI * 2) * 0.5 + 0.5;
-    const band = sstep(0.35, 0.75, pass) * (0.025 + 0.035 * fbm(u, v, 2, 2, 56));
-    const r = mix(0.9, 0.68, tan) + 0.03 * light - band * 0.6;
-    const g = mix(0.45, 0.3, tan) + 0.03 * light - band;
-    const bl = mix(0.16, 0.1, tan) + 0.02 * light - band * 0.4;
-    const speck = fbm(u, v, 64, 2, 54) > 0.78 ? 0.8 : 1;
+    const pass = Math.sin((v * 9 + 0.5 * fbm(u, v, 3, 3, 55)) * Math.PI * 2) * 0.5 + 0.5;
+    const band = sstep(0.35, 0.75, pass) * (0.022 + 0.035 * fbm(u, v, 2, 2, 56));
+    const r = mix(0.88, 0.74, tan) + 0.03 * light - band * 0.6;
+    const g = mix(0.49, 0.38, tan) + 0.03 * light - band;
+    const bl = mix(0.22, 0.13, tan) + 0.02 * light - band * 0.4;
+    const speck = fbm(u, v, 64, 2, 54) > 0.78 ? 0.91 : 1;
     out[0] = r * speck;
     out[1] = g * speck;
     out[2] = bl * speck;
@@ -346,11 +349,13 @@ function tubes(): TexData {
     const f = fract(u * T);
     const crease = ridge(Math.min(f, 1 - f), 0.12);
     const n = fbm(u, v, 6, 4, 133);
-    const heat = sstep(0.5, 1, v) * 0.25; // darker oxidised copper toward the throat (top)
-    const k = (0.86 + 0.24 * n - crease * 0.35) * (1 - heat);
-    out[0] = 0.88 * k;
-    out[1] = 0.58 * k;
-    out[2] = 0.44 * k;
+    // A cooler exit lip and a heat-affected zone turning purple near the throat.
+    const oxide = sstep(0.42, 0.97, v + 0.25 * (n - 0.5));
+    const lip = 1 - sstep(0.015, 0.055, v);
+    const k = (0.8 + 0.25 * n - crease * 0.42) * (1 - 0.32 * oxide - 0.28 * lip);
+    out[0] = k * (0.86 - 0.3 * oxide);
+    out[1] = k * (0.58 - 0.15 * oxide);
+    out[2] = k * (0.4 + 0.18 * oxide);
   });
   const ao = cavityAO(height, 3, 1.6, 0.4);
   const rough = new Field(N, N).fill((u, v) => 0.28 + 0.22 * fbm(u, v, 10, 3, 135) + 0.2 * ridge(Math.min(fract(u * T), 1 - fract(u * T)), 0.1));
@@ -433,11 +438,12 @@ function shingle(): TexData {
     return rib * 0.35 + step * 0.9 + 0.04 * fbm(u, v, 30, 2, 161);
   });
   const albedo = rgbImg(N, N, (u, v, out) => {
-    const k = 0.85 + 0.15 * fbm(u, v, 10, 3, 163) - 0.25 * ridge(fract(v * 4), 0.04) - 0.12 * sstep(0.6, 0.9, fbm(u, v, 30, 2, 164));
+    const sheet = hash2(Math.floor(u * 5), Math.floor(v * 4), 164);
+    const k = 0.79 + 0.16 * sheet + 0.1 * fbm(u, v, 10, 3, 163) - 0.32 * ridge(fract(v * 4), 0.045);
     out[0] = out[1] = out[2] = k;
   });
   const ao = cavityAO(height, 3, 1.4, 0.5);
-  const rough = new Field(N, N).fill((u, v) => 0.34 + 0.25 * fbm(u, v, 12, 3, 165));
+  const rough = new Field(N, N).fill((u, v) => 0.27 + 0.14 * hash2(Math.floor(u * 5), Math.floor(v * 4), 164) + 0.13 * fbm(u, v, 12, 3, 165));
   return { albedo, normal: normalImg(height, 3), orm: ormImg(ao, rough, 1, N, N) };
 }
 

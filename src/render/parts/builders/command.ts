@@ -219,7 +219,7 @@ function buildLantern(def: PartDef): THREE.Object3D {
   const cone = (y: number) => 0.61 * (R / 0.625) + ((rS - 0.61 * (R / 0.625)) * (y - (yRim + 0.06))) / (yShoulder - 0.08 - (yRim + 0.06));
 
   // heat shield (charred toward the rim), ablator lip and the bolted carrier ring with compression pads
-  root.add(mk(charShield(lathe([[0, yB], [R * 0.5, yB + 0.015], [R * 0.8, yB + 0.04], [R * 0.96, yB + 0.07], [R, yRim]], { segments: 56, tile: 0.5 }), R, 1), M.heatTiles(), 'heatShield'));
+  root.add(mk(charShield(lathe([[0, yB], [R * 0.76, yB], [R * 0.88, yB + 0.015], [R * 0.96, yB + 0.045], [R, yRim]], { segments: 56, tile: 0.5 }), R, 1), M.heatTiles(), 'heatShield'));
   root.add(mk(charShield(lathe([[R, yRim], [R, yRim + 0.02], [R * 0.985, yRim + 0.04]], { segments: 56 }), R, 2), M.ablator()));
   shieldCarrier(root, R * 0.985, yRim + 0.058, 0.03, 6, 56);
   // shingled cone, subdivided so RCS staining and rain streaks have rings to live on
@@ -318,7 +318,7 @@ function buildHarbor(def: PartDef): THREE.Object3D {
   const y1 = yShoulder - 0.08;
   const cone = (y: number) => r0 + ((rS + 0.02 - r0) * (y - y0)) / (y1 - y0);
 
-  root.add(mk(charShield(lathe([[0, yB], [R * 0.45, yB + 0.03], [R * 0.78, yB + 0.08], [R * 0.95, yB + 0.14], [R, yRim]], { segments: 72, tile: 0.5 }), R, 4), M.heatTiles(), 'heatShield'));
+  root.add(mk(charShield(lathe([[0, yB], [R * 0.76, yB], [R * 0.88, yB + 0.03], [R * 0.96, yB + 0.09], [R, yRim]], { segments: 72, tile: 0.5 }), R, 4), M.heatTiles(), 'heatShield'));
   root.add(mk(charShield(lathe([[R, yRim], [R, yRim + 0.04], [r0, y0]], { segments: 72 }), R, 5), M.ablator()));
   shieldCarrier(root, R, yRim + 0.022, 0.036, 8, 72);
   // quilted blanket body, subdivided so RCS staining and rain streaks have rings to live on

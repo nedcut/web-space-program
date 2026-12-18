@@ -47,6 +47,14 @@ vec3 shadeSurface(vec3 albedo, vec3 N, vec3 V, vec3 rel) {
   float mu = max(dot(N, V), 0.02);
   float ls = 2.0 * mu0 / (mu0 + mu);
   float f = mix(mu0, ls, uAirless) / ATMO_PI;
+  if (uAirless > 0.0 && uHasAtmo < 0.5) {
+    // Dust is brightest with the Sun behind the viewer. At grazing angles,
+    // neighbouring grains mask one another and suppress the bright limb.
+    float phase = clamp(dot(V, L), -1.0, 1.0);
+    float opposition = 1.0 / (1.0 + 38.0 * (1.0 - phase));
+    float masking = (mu0 + mu) / (mu0 + mu + 0.15);
+    f *= (0.71 + 0.20 * phase + 0.24 * opposition) * masking;
+  }
   vec3 up = normalize(rel);
   float geo = smoothstep(-0.03, 0.03, dot(up, L));
   vec3 sunT = (uHasAtmo > 0.5 ? sunTransmittance(rel) : vec3(geo)) * ringShadow(rel) * cloudShadow(rel);
@@ -453,6 +461,12 @@ export function createTerrainMaterial(u: PlanetUniforms, q: QualitySettings, o: 
         ${GLSL_LOGDEPTH_FRAG}
         vec3 rel = vWorldPos - uPlanetCenter;
         #ifdef EARTH_IMAGERY
+          #if defined(USE_CUTOUT) && defined(USE_DETAIL) && !defined(EARTH_REGION_FAR)
+            // Anchor vegetation detail to the launch complex, in metres. Keep derivatives
+            // above the cutout discard so mip filtering is defined at the apron edge.
+            vec2 siteXZ = (uCutMatrix * vec4(vWorldPos, 1.0)).xz;
+            vec2 siteDx = dFdx(siteXZ), siteDy = dFdy(siteXZ);
+          #endif
           #ifdef EARTH_REGION
           // Gradients are computed before any discard. The regional interior does not need
           // per-fragment spherical coordinates or the global imagery's direction derivatives.
@@ -584,7 +598,14 @@ export function createTerrainMaterial(u: PlanetUniforms, q: QualitySettings, o: 
             albedo = mix(albedo, vec3(0.24, 0.205, 0.105), dry * 0.28);
             albedo *= 1.0 + hd * 0.85 * uDetailStrength;
           #else
-            albedo *= 1.0 + hd * 0.95 * uDetailStrength;
+            // Dust collects in hollows. Retain fine grain while reducing the
+            // broad marbling on airless plains, using the existing slope taps.
+            if (uAirless > 0.0) {
+              float debris = smoothstep(0.012, 0.115, slope);
+              float dust = smoothstep(0.36, 0.70, cover) * f3 * (1.0 - debris);
+              albedo *= (1.0 + hd * 0.72) * (1.0 - 0.14 * dust + 0.12 * debris);
+              g *= 1.08 + 0.48 * debris - 0.25 * dust;
+            } else albedo *= 1.0 + hd * 0.95 * uDetailStrength;
           #endif
           rockT = clamp(rockT + hd * 0.4 * uRockBlend, 0.0, 1.0);
           vec3 gt = g - dot(g, nBF) * nBF;
@@ -593,9 +614,17 @@ export function createTerrainMaterial(u: PlanetUniforms, q: QualitySettings, o: 
           }
         #endif
         #ifdef CRATER_DETAIL
-          if (dist < 3200.0) {
-            vec3 cw = pow(abs(nBF), vec3(8.0)); cw /= (cw.x + cw.y + cw.z);
-            vec4 cd = craterDetail(transpose(uBodyRot) * rel, cw, dist);
+          // A grazing pixel can span several metres even near the lander.
+          // Use its larger ground footprint to fade unresolved rims and shadows.
+          float pixelSpan = max(length(dFdx(vWorldPos)), length(dFdy(vWorldPos)));
+          float craterRange = max(dist, pixelSpan * 650.0);
+          if (craterRange < 4400.0) {
+            // Project using the unperturbed radial direction. Weights based on
+            // grain normals would switch crater fields from one pixel to the next.
+            vec3 cw = pow(abs(transpose(uBodyRot) * up), vec3(8.0)); cw /= (cw.x + cw.y + cw.z);
+            float elevation = dot(uSunDir, up);
+            vec3 tangentSun = transpose(uBodyRot) * (uSunDir - elevation * up);
+            vec4 cd = craterDetail(transpose(uBodyRot) * rel, cw, craterRange, tangentSun, elevation, gSurfaceShadow);
             nBF = normalize(nBF - (cd.xyz - dot(cd.xyz, nBF) * nBF));
             N = normalize(uBodyRot * nBF);
             albedo *= cd.w;
@@ -665,8 +694,26 @@ export function createTerrainMaterial(u: PlanetUniforms, q: QualitySettings, o: 
           }
           #endif
         #endif
+        #if defined(EARTH_IMAGERY) && defined(USE_CUTOUT) && defined(USE_DETAIL) && !defined(EARTH_REGION_FAR)
+          // Low coastal scrub, pale dry grass and dark marshy swales. The two
+          // unrelated scales break up flat patches between land-cover samples.
+          float cape = uCutParams.w * (1.0 - smoothstep(4500.0, 9000.0, dist))
+            * (1.0 - smoothstep(2800.0, 6000.0, length(siteXZ))) * (1.0 - waterW);
+          #ifdef EARTH_REGION
+            cape *= 1.0 - urbanDensity * regionW;
+          #endif
+          if (cape > 0.0) {
+            vec4 coarse = textureGrad(uDetailTex, siteXZ / 1697.0, siteDx / 1697.0, siteDy / 1697.0);
+            vec4 fine = textureGrad(uDetailTex, siteXZ / 197.0, siteDx / 197.0, siteDy / 197.0);
+            float wet = coarse.r * 0.55 + coarse.a * 0.25 + fine.a * 0.2;
+            vec3 grass = mix(vec3(0.235, 0.203, 0.094), vec3(0.083, 0.139, 0.047), smoothstep(0.33, 0.52, wet));
+            grass = mix(grass, vec3(0.026, 0.062, 0.042), smoothstep(0.54, 0.65, wet));
+            grass *= 0.68 + 0.68 * mix(fine.r, fine.a, coarse.a);
+            albedo = mix(albedo, grass, cape * 0.58);
+          }
+        #endif
         #ifdef SURFACE_SHADOWS
-          gSurfaceShadow = siteShadow(vWorldPos);
+          gSurfaceShadow *= siteShadow(vWorldPos);
         #endif
         vec3 col = shadeSurface(albedo, N, V, rel);
         #ifdef EARTH_IMAGERY
@@ -725,7 +772,7 @@ export function createTerrainMaterial(u: PlanetUniforms, q: QualitySettings, o: 
 export function createScatterMaterial(u: PlanetUniforms, q: QualitySettings, centers: THREE.DataTexture, color: number[], plant: boolean, radius: number, surfaceShadows = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     defines: { ...defines(q, u), ...(plant ? { PLANT_WIND: 1 } : {}), ...(surfaceShadows ? { SURFACE_SHADOWS: 1 } : {}) },
-    uniforms: { ...u, ...(surfaceShadows ? siteShadowUniforms : {}), uCenters: { value: centers }, uColor: { value: new THREE.Vector3(...color) }, uAirless: { value: plant ? 0 : 0.65 }, uAmbientFloor: { value: 0.004 }, uRange: { value: radius } },
+    uniforms: { ...u, ...(surfaceShadows ? { ...siteShadowUniforms, uStone: { value: getDetailTexture() } } : {}), uCenters: { value: centers }, uColor: { value: new THREE.Vector3(...color) }, uAirless: { value: plant ? 0 : 0.65 }, uAmbientFloor: { value: 0.004 }, uRange: { value: radius } },
     side: plant ? THREE.DoubleSide : THREE.FrontSide,
     vertexShader: /* glsl */ `
       ${GLSL_LOGDEPTH_VERT_PARS}
@@ -734,6 +781,9 @@ export function createScatterMaterial(u: PlanetUniforms, q: QualitySettings, cen
       attribute float aCell;
       attribute vec3 color;
       varying vec3 vTint;
+      #ifdef SURFACE_SHADOWS
+      varying vec2 vStone;
+      #endif
       varying vec3 vWorldPos;
       varying vec3 vNormal;
       void main() {
@@ -744,6 +794,10 @@ export function createScatterMaterial(u: PlanetUniforms, q: QualitySettings, cen
           swaying.x += sin(mod(uTime, 4096.0) + instanceMatrix[3].x + position.y * 2.0) * position.y * 0.025;
         #endif
         vec4 local = instanceMatrix * vec4(swaying, 1.0);
+        #ifdef SURFACE_SHADOWS
+          // Map in cell-local metres so the grain stays fixed under camera motion.
+          vStone = local.xz * 0.66 + local.y * vec2(0.41, 0.31);
+        #endif
         vec4 wp = modelMatrix * vec4(local.xyz + centre, 1.0);
         vWorldPos = wp.xyz;
         // Inverse transpose for the non-uniform instance scale (rotation columns are orthogonal).
@@ -763,22 +817,32 @@ export function createScatterMaterial(u: PlanetUniforms, q: QualitySettings, cen
       varying vec3 vWorldPos;
       varying vec3 vNormal;
       #ifdef SURFACE_SHADOWS
+      uniform mat3 uBodyRot;
+      varying vec2 vStone;
+      uniform sampler2D uStone;
       ${GLSL_SITE_SHADOW}
       #endif
       void main() {
         ${GLSL_LOGDEPTH_FRAG}
         vec3 delta = cameraPosition - vWorldPos;
         float dist = length(delta);
+        #ifdef SURFACE_SHADOWS
+          vec4 grit = texture2D(uStone, vStone);
+        #endif
         // Screen-door fade avoids sorting thousands of small silhouettes.
         float fade = 1.0 - smoothstep(uRange * 0.65, uRange, dist);
         float grain = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
         if (grain > fade) discard;
         vec3 V = delta / max(dist, 0.001);
         vec3 N = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+        vec3 stone = uColor * vTint;
         #ifdef SURFACE_SHADOWS
+          stone *= 0.55 + 0.65 * grit.r + 0.25 * grit.a;
+          vec2 slope = grit.gb - 0.5;
+          N = normalize(N - uBodyRot * vec3(slope.x, dot(slope, vec2(0.62, 0.47)), slope.y));
           gSurfaceShadow = siteShadow(vWorldPos);
         #endif
-        vec3 col = shadeSurface(uColor * vTint, N, V, vWorldPos - uPlanetCenter);
+        vec3 col = shadeSurface(stone, N, V, vWorldPos - uPlanetCenter);
         col = applyAerialPerspective(col, -V, dist, AERIAL_STEPS * uStepScale);
         gl_FragColor = vec4(col, 1.0);
       }`,
@@ -848,6 +912,8 @@ const loop = (speed: number, tile: number): string => loopingSpeed(speed, tile).
 
 export function createOceanMaterial(u: PlanetUniforms, q: QualitySettings, seabed: [number, number, number], hydrocarbon = false): THREE.ShaderMaterial {
   const img = imagery(u, q);
+  // 45 short waves per 1024 m chunk offset keep Earth's whitecaps continuous across chunks.
+  const chopTile = earthImagery.has(u) ? 1024 / 45 : 23;
   return new THREE.ShaderMaterial({
     defines: { ...defines(q, u), ...img.defines },
     uniforms: {
@@ -910,11 +976,12 @@ export function createOceanMaterial(u: PlanetUniforms, q: QualitySettings, seabe
       varying float vDepth;
       varying vec3 vDetail;
 
-      vec3 waveGrad(vec3 p, vec3 w, float scale, vec2 drift) {
-        vec2 a = texture2D(uDetailTex, (p.yz + drift) / scale).gb - 0.5;
-        vec2 b = texture2D(uDetailTex, (p.zx + drift.yx) / scale).gb - 0.5;
-        vec2 c = texture2D(uDetailTex, (p.xy - drift) / scale).gb - 0.5;
-        return vec3(0.0, a.x, a.y) * w.x + vec3(b.y, 0.0, b.x) * w.y + vec3(c.x, c.y, 0.0) * w.z;
+      // xyz = slope, w = wave height from the same samples.
+      vec4 waveSample(vec3 p, vec3 w, float scale, vec2 drift) {
+        vec3 a = texture2D(uDetailTex, (p.yz + drift) / scale).gbr - vec3(0.5, 0.5, 0.0);
+        vec3 b = texture2D(uDetailTex, (p.zx + drift.yx) / scale).gbr - vec3(0.5, 0.5, 0.0);
+        vec3 c = texture2D(uDetailTex, (p.xy - drift) / scale).gbr - vec3(0.5, 0.5, 0.0);
+        return vec4(0.0, a) * w.x + vec4(b.y, 0.0, b.x, b.z) * w.y + vec4(c.xy, 0.0, c.z) * w.z;
       }
 
       void main() {
@@ -963,9 +1030,14 @@ export function createOceanMaterial(u: PlanetUniforms, q: QualitySettings, seabe
         #else
           // Faded octaves are skipped, not multiplied by zero: from orbit every water pixel is beyond both fades.
           vec3 g = vec3(0.0);
-          if (fade1 > 0.0) g += waveGrad(vDetail, w, 64.0, vec2(t * ${loop(1.3, 64)}, t * ${loop(0.7, 64)})) * fade1
-                              + waveGrad(vDetail, w, 23.0, vec2(-t * ${loop(0.9, 23)}, t * ${loop(1.6, 23)})) * fade1 * 0.7;
-          if (fade2 > 0.0) g += waveGrad(vDetail, w, 512.0, vec2(t * ${loop(2.0, 512)}, -t * ${loop(1.1, 512)})) * fade2 * 0.6;
+          float crest = 0.0;
+          if (fade1 > 0.0) {
+            vec4 swell = waveSample(vDetail, w, 64.0, vec2(t * ${loop(1.3, 64)}, t * ${loop(0.7, 64)}));
+            vec4 chop = waveSample(vDetail, w, ${chopTile.toFixed(7)}, vec2(-t * ${loop(0.9, chopTile)}, t * ${loop(1.6, chopTile)}));
+            g += swell.xyz * fade1 + chop.xyz * fade1 * 0.7;
+            crest = smoothstep(0.66, 0.85, mix(swell.w, chop.w, 0.38)) * fade1;
+          }
+          if (fade2 > 0.0) g += waveSample(vDetail, w, 512.0, vec2(t * ${loop(2.0, 512)}, -t * ${loop(1.1, 512)})).xyz * fade2 * 0.6;
         #endif
         if (uHydrocarbon > 0.5) {
           g *= 0.18;
@@ -1007,6 +1079,11 @@ export function createOceanMaterial(u: PlanetUniforms, q: QualitySettings, seabe
         float depthT = 1.0 - exp(-depth / 18.0);
         vec3 water = mix(uShallow, uDeep, depthT);
         #ifdef EARTH_IMAGERY
+          #if OCEAN_QUALITY > 0
+            // Backscatter over sandy shoals, fading into the satellite colour.
+            float shoal = (1.0 - smoothstep(2.0, 13.0, meshDepth)) * smoothstep(0.0, 0.5, meshDepth);
+            water += vec3(0.016, 0.085, 0.064) * shoal;
+          #endif
           // Shallow banks, river plumes and lakes carry their real colour from altitude.
           if (wImg > 0.0) water = mix(water, earthWaterAlbedo(dayC), wImg);
         #endif
@@ -1026,6 +1103,15 @@ export function createOceanMaterial(u: PlanetUniforms, q: QualitySettings, seabe
         vec3 bed = uSeabed * lightIn * exp(-max(meshDepth, 0.0) * vec3(0.45, 0.12, 0.06));
         col = mix(col, bed + vSkyRefl * F, shallowW);
         col += lightIn * 0.4 * (1.0 - uHydrocarbon) * (1.0 - smoothstep(0.0, 0.6, meshDepth)) * smoothstep(0.0, 0.1, meshDepth) * fade1;
+        #if defined(EARTH_IMAGERY) && OCEAN_QUALITY > 0
+          // Whitecaps where crossing wave trains crest together. Mip filtering
+          // returns the mean height in the distance so unresolved foam disappears.
+          col = mix(col, lightIn * 0.7, crest * crest * 0.65);
+          // Broken wash at the existing mesh shoreline. Reuse the shoreline noise
+          // instead of another set of texture samples. No wash on imagery-only water.
+          float wash = (1.0 - smoothstep(0.25, 1.85, meshDepth)) * smoothstep(0.0, 0.2, meshDepth);
+          col += lightIn * wash * (0.13 + 0.3 * smoothstep(-0.3, 0.65, shore)) * fade2 * (1.0 - wImg);
+        #endif
         // Water reflects its lighting; coarse city-light texels are not surface emission.
         col = col * vAerialT + vAerialL;
         gl_FragColor = vec4(col, 1.0);

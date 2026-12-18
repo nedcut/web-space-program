@@ -609,6 +609,25 @@ export class LaunchSite {
     this.add('steel', boxY(1.4, 1.0, -12.5, -4.5, 0, 1.6));
     this.add('steel', boxY(1.4, 1.0, -12.5, -6.2, 0, 1.6));
     this.add('accent', boxY(1.8, 1.2, -9.0, -8.0, 0, 1.0));
+    // Twin deluge headers beside the open trench. The manifolds dive under the deck
+    // outside the swing of the hold-down arms. All pieces share the static site batches.
+    for (const side of [-1, 1]) {
+      const x = side * (T + 4.5);
+      const run = (radius: number, length: number, z: number) =>
+        new THREE.CylinderGeometry(radius, radius, length, 12).rotateX(Math.PI / 2).translate(x, 1.05, z);
+      this.add('white', run(0.52, 24, -26));
+      for (let z = -16; z >= -36; z -= 5) {
+        this.add('concrete', boxY(1.8, 0.65, x, z, -0.2, 0.6));
+        this.add('steel', run(0.61, 0.22, z));
+      }
+      for (const z of [-14, -38]) {
+        this.add('accent', boxY(1.55, 1.5, x, z, -0.15, 1.75));
+        this.add('steel', boxY(1.68, 1.63, x, z, 1.75, 1.9));
+        this.add('steel', new THREE.CylinderGeometry(0.12, 0.12, 0.58, 8).translate(x, 2.19, z));
+        this.add('hazard', new THREE.TorusGeometry(0.43, 0.065, 5, 12).rotateX(Math.PI / 2).translate(x, 2.44, z));
+        this.add('hazard', box(0.88, 0.08, 0.08, x, 2.44, z));
+      }
+    }
     // Exit apron at the trench end (blast-scoured concrete fan beyond the end wall).
     this.groundShape('soot', [[-9, zN - 2.2], [9, zN - 2.2], [16, zN - 22], [-16, zN - 22]], 0.06);
   }
@@ -684,6 +703,17 @@ export class LaunchSite {
         hazard.push(strut(V(tx + ax, y + 0.55, tz + az), V(tx + bx, y + 0.55, tz + bz), 0.05));
       }
       for (const [ax, az] of [[-r, -r], [r, -r], [r, r], [-r, r]]) hazard.push(boxY(0.07, 0.07, tx + ax, tz + az, y, y + 1.1));
+    }
+    // Insulated feeds and narrower return lines inside the lattice. The paired
+    // collars sit above the platforms so they remain visible through the bracing.
+    for (const [dx, dz, radius] of [[-1.65, 1.65, 0.47], [-0.35, 1.65, 0.33], [1.55, -1.65, 0.46], [0.3, -1.65, 0.24]]) {
+      const pipe = (r: number, length: number, y: number) =>
+        new THREE.CylinderGeometry(r, r, length, 10).translate(tx + dx, y, tz + dz);
+      this.add(radius > 0.4 ? 'white' : 'accent', pipe(radius, H - 0.5, H / 2 + 0.25));
+      for (let y = 1; y < H; y += 9) {
+        steel.push(pipe(radius + 0.1, 0.3, y));
+        hazard.push(pipe(radius + 0.015, 0.22, y + 0.45));
+      }
     }
     // Elevator shaft (west side, clad) and top machine room.
     this.add('cladding', boxY(2.2, 2.6, tx - h - 1.3, tz, 0.5, H + 2.5));
@@ -1182,17 +1212,22 @@ export class LaunchSite {
       const r = 185 + Math.pow(rnd(), 1.4) * (flatR - 185);
       const cx = Math.cos(a) * r, cz = Math.sin(a) * r;
       const n = 5 + Math.floor(rnd() * 14);
-      const spread = 12 + rnd() * 35;
+      // Long windbreaks alternate with compact thickets. Both use the existing instance budget.
+      const angle = rnd() * Math.PI, cs = Math.cos(angle), sn = Math.sin(angle);
+      const spread = 11 + rnd() * 35, width = 5 + rnd() * 13;
       const pineCluster = rnd() < 0.45;
       for (let i = 0; i < n; i++) {
-        const x = cx + (rnd() - 0.5) * 2 * spread, z = cz + (rnd() - 0.5) * 2 * spread;
+        const along = (rnd() * 2 - 1) * spread, across = (rnd() * 2 - 1) * width;
+        const x = cx + cs * along - sn * across, z = cz + sn * along + cs * across;
         if (Math.hypot(x, z) < 175 || this.blocked(x, z) || this.wet(x, z)) continue;
-        const s = pineCluster ? 0.7 + rnd() * 0.7 : 0.6 + rnd() * 1.0;
+        const tree = rnd() < (pineCluster ? 0.77 : 0.12);
+        const s = tree ? 0.52 + rnd() : 0.45 + rnd() * 1.35;
+        const breadth = tree ? 0.68 + rnd() * 0.76 : 0.9 + rnd() * 0.75;
         const y = this.groundY(x, z);
         const up = V(x, y + this.R0, z).normalize();
         const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), up).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), rnd() * 6.28));
-        const m = new THREE.Matrix4().compose(V(x, y - 0.2, z), q, V(s * (0.8 + rnd() * 0.4), s, s * (0.8 + rnd() * 0.4)));
-        (pineCluster && rnd() < 0.85 ? pines : bushes).push(m);
+        const m = new THREE.Matrix4().compose(V(x, y - 0.2, z), q, V(s * breadth, s, s * breadth * (0.75 + rnd() * 0.5)));
+        (tree ? pines : bushes).push(m);
       }
     }
     const foliage = (color: number) => {
@@ -1221,7 +1256,7 @@ export class LaunchSite {
     };
     // Instances are bucketed into 1400 m cells so frustum culling (and the vessel-hugging shadow
     // camera) skips vegetation that is off screen, instead of drawing all ~4k plants every pass.
-    // Colours consume the random sequence in the original order, so placement/tint are unchanged.
+    // Tint before thinning so different quality levels agree on the plants they share.
     const CELL = 1400;
     const density = this.options.vegetationDensity ?? 1;
     let kept = 0;
@@ -1244,7 +1279,8 @@ export class LaunchSite {
       const pos = new THREE.Vector3();
       list.forEach((m, i) => {
         const k = tint[0] + rnd() * (tint[1] - tint[0]);
-        const c = new THREE.Color(k, k * (0.95 + rnd() * 0.1), k * (0.85 + rnd() * 0.2));
+        const dry = rnd();
+        const c = new THREE.Color(k * (0.72 + dry * 0.65), k * (0.9 + rnd() * 0.2), k * (1.05 - dry * 0.42));
         if (density < 1 && (i * 0.6180339887) % 1 >= density) return; // even thinning (golden-ratio sequence)
         kept++;
         pos.setFromMatrixPosition(m);

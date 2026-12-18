@@ -3,6 +3,7 @@ import type { VesselEvent, VesselState } from '../../sim/vessel/runtime';
 import type { Vec3 } from '../../util/vec3';
 import type { QualityId } from '../core/quality';
 import { rcsEnabled, rcsMask, thrustLimit } from '../../sim/vessel/tweaks';
+import type { EntryFace } from '../vessel/ReentryFx';
 import { DebrisPool } from './DebrisPool';
 import { FairingPanels } from './FairingPanels';
 import { TRAIL_OPACITY, trailStyle, type TrailStyle } from './eventDesign';
@@ -74,7 +75,7 @@ export class FlightFx {
   private lastUt: number | undefined;
   private readonly lastOrigin = new THREE.Vector3();
   private seed = 193;
-  constructor(private quality: QualityId) {
+  constructor(private quality: QualityId, private readonly face?: EntryFace) {
     this.pool = new ParticlePool(FX_BUDGET[quality].count); this.root.add(this.pool.object, this.light, this.debris.root, this.fairingPanels.root);
   }
   private random() { this.seed = (Math.imul(this.seed,1664525)+1013904223)>>>0; return this.seed/4294967296; }
@@ -97,6 +98,22 @@ export class FlightFx {
         cloud?undefined:this.gravity);
     }
     this.flashPosition.copy(position); this.flashVelocity.set(inheritedVelocity?.x ?? 0,inheritedVelocity?.y ?? 0,inheritedVelocity?.z ?? 0); this.flash = structural ? .15 : 1;
+  }
+  /** A thermal failure releases incandescent fragments which lag the vessel in the local air frame. */
+  burnUp(position: Vec3, inherited: Vec3, airVelocity: Vec3, diameter: number) {
+    const size = THREE.MathUtils.clamp(diameter, .4, 6);
+    for (let i = 0; i < FX_BUDGET[this.quality].rate; ++i) {
+      this.velocity.set(this.random()-.5, this.random()-.5, this.random()-.5)
+        .multiplyScalar(3 + this.random() * 10).add(inherited);
+      this.offset.copy(airVelocity).multiplyScalar(-this.random() * .016);
+      this.velocity.add(this.offset);
+      const slot = this.pool.emit(position, this.velocity, this.clock, .4 + this.random() * 1.1,
+        size * (.02 + this.random() * .055), 0, spark, this.gravity, .94);
+      this.pool.setStreak(slot, this.offset.multiplyScalar(.025));
+    }
+    this.flashPosition.copy(position);
+    this.flashVelocity.copy(inherited);
+    this.flash = .25;
   }
   deployment(position: Vec3, inheritedVelocity: Vec3) {
     for(let i=0;i<Math.min(12,FX_BUDGET[this.quality].rate);i++) {
@@ -197,6 +214,7 @@ export class FlightFx {
       }
     }
     this.updateColumn(v,columnThrust,columnSolid,columnOpacity,columnVapour,columnThrottle,density,teleported||elapsed>1);
+    this.debris.applyDrag(step, density, this.ambientVelocity);
     if(altitude<6 && contact) {
       for(let i=0;i<count;i++) {
         this.point.copy(v.position).addScaledVector(this.up,-Math.max(0,altitude-1));
@@ -206,10 +224,31 @@ export class FlightFx {
         if(Math.hypot(airVelocity.x,airVelocity.y,airVelocity.z)>1) this.pool.emit(this.point,this.velocity,this.clock,3,2,.8,dust);
       }
     }
-    if(heat>.08) for(let i=0;i<count;i++) {
-      this.point.copy(v.position); this.point.x+=(this.random()-.5)*v.cache.boundingRadius; this.point.z+=(this.random()-.5)*v.cache.boundingRadius;
-      this.velocity.copy(v.velocity).addScaledVector(airVelocity,-.22);
-      this.pool.emit(this.point,this.velocity,this.clock,.25+this.random()*.5,.15+this.random()*.4,0,body==='titan'?fire:spark);
+    const face = this.face;
+    if (face && heat > .08) {
+      // Use the existing light, including at night. Keep the light count and shader keys fixed.
+      const r = face.radius;
+      this.exhaust.copy(airVelocity).normalize().negate();
+      this.point.copy(v.position).sub(origin).add(face.center).addScaledVector(this.exhaust, -.7*r);
+      const power = heat * heat * r * r * 5;
+      this.engineLightPosition.addScaledVector(this.point, power);
+      this.engineLightColor.r += warm.r * power;
+      this.engineLightColor.g += warm.g * power;
+      this.engineLightColor.b += warm.b * power;
+      lightWeight += power;
+      // Span the rim in the plane normal to flight, including steep and polar entries.
+      this.tangent.set(Math.abs(this.exhaust.y)>.9 ? 1 : 0, Math.abs(this.exhaust.y)>.9 ? 0 : 1, 0).cross(this.exhaust).normalize();
+      this.bitangent.crossVectors(this.exhaust, this.tangent);
+      for (let i = 0; i < count; ++i) {
+        if (this.random() >= face.shedding * heat) continue;
+        const angle = this.random() * Math.PI * 2;
+        this.offset.copy(this.tangent).multiplyScalar(Math.cos(angle)).addScaledVector(this.bitangent, Math.sin(angle));
+        this.point.copy(v.position).add(face.center).addScaledVector(this.offset, r);
+        this.velocity.copy(v.velocity).addScaledVector(this.exhaust, 10 + 30*this.random()).addScaledVector(this.offset, 2 + this.random()*4);
+        const slot = this.pool.emit(this.point, this.velocity, this.clock, .18 + this.random() * .32,
+          Math.min(.09, .035*r + .012), 0, spark, this.gravity, .95);
+        this.pool.setStreak(slot, this.offset.copy(this.exhaust).multiplyScalar(.1 + this.random()*.65));
+      }
     }
     this.debris.update(origin,step,this.gravity,v.position,this.up,altitude,this.ambientVelocity);
     this.fairingPanels.update(origin,step,this.gravity,v.position,this.up,altitude,this.ambientVelocity,density);

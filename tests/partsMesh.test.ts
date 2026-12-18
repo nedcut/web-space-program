@@ -98,6 +98,24 @@ describe('part meshes (headless)', () => {
     expect(low).toBeLessThan(5000);
   });
 
+  it('seats the capsule, heat shield and decoupler together without a daylight gap', () => {
+    // A mesh can reach the stack node at the centre yet leave the convex underside
+    // of a pod floating over a recessed carrier. Probe the same annulus on both faces.
+    for (const [size, pod, radius] of [[1, 'pod-lantern-1', 0.625], [2, 'pod-harbor-3', 1.25]] as const) {
+      const shield = `shield-${size}`;
+      for (const [id, node] of [[pod, 'bottom'], [shield, 'top'], [shield, 'bottom'], [`dec-${size}`, 'top']]) {
+        const def = PART_DEFS.find(p => p.id === id)!;
+        const y = def.attachNodes.find(n => n.id === node)!.position.y;
+        const dir = node === 'top' ? 1 : -1;
+        const mesh = buildPartMesh(def);
+        mesh.updateMatrixWorld(true);
+        const ray = new THREE.Raycaster(new THREE.Vector3(radius * 0.71, y + dir, 0), new THREE.Vector3(0, -dir, 0));
+        const face = ray.intersectObject(mesh)[0];
+        expect(face?.point.y, `${id} ${node}`).toBeCloseTo(y, 4);
+      }
+    }
+  });
+
   it('landing leg foot reaches the simulated contact point when deployed', () => {
     for (const id of ['leg-stilt', 'leg-strider']) {
       const def = PART_DEFS.find((p) => p.id === id)!;

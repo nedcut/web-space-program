@@ -1,6 +1,6 @@
 # Progress Report
 
-_Last updated: 2026-10-15_
+_Last updated: 2026-12-18_
 
 ## Start here
 
@@ -30,6 +30,15 @@ _Last updated: 2026-10-15_
   performance. See [balance evidence](docs/BALANCE.md) and [performance notes](docs/PERFORMANCE.md).
 
 ## Recent changes
+
+### 2026-12-18 — From the pad to atmospheric entry
+
+- Zoom in on the tanks to see labelled service ports, rivets and the reflected horizon. On the pad,
+  look for deluge pipes and drained concrete. The coast has shoals, whitecaps and patches of vegetation.
+- Fly a capsule back into the atmosphere. The shock wraps around the leading face, hot surfaces shed
+  sparks and overheated parts break into cooling fragments. Flight and damage rules are unchanged.
+- At low altitude on the Moon, the Sun casts shadows inside small craters. The same lighting model
+  applies to other airless surfaces.
 
 ### 2026-10-16 — Playtest blockers fixed
 

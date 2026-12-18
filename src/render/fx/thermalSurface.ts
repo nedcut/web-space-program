@@ -30,6 +30,10 @@ export function releaseThermalSlot(slot: number): void {
   writeThermalSlot(slot, cold); writeThermalSlot(slot + 1, cold); free.push(slot);
 }
 
+// Shared by all flight part batches. xyz is a representative pad lamp relative to the floating origin.
+// Set the strength before each flight render, even on frames with no launch site.
+export const padFlood = new THREE.Vector4(0, 0, 0, 0);
+
 const variants = new WeakMap<THREE.Material, THREE.Material>();
 const isVariant = new WeakSet<THREE.Material>();
 /** True for materials made by thermalMaterial (they also apply rigid node slots). */
@@ -53,19 +57,30 @@ export function thermalMaterial(m: THREE.Material): THREE.Material {
     if (packed()) packedOrm(shader, ormAo, m.aoMapIntensity);
     // Part meshes also carry a rigid node slot (identity unless merged under a gimbal/deployable; see rigidNodes).
     patchNodeVertex(shader, renderer);
+    shader.uniforms.wspPadFlood = { value: padFlood };
     shader.uniforms.wspThermal = { value: thermalTexture };
     // A float varying packs into a spare component beside three's vec3 varyings; a vec3 needs a whole
     // vector, and physical materials with maps, shadows and log depth already use WebGL 2's minimum of 15
     // (what Firefox reports under resistFingerprinting, and some mobile GPUs): those programs failed to link.
     shader.vertexShader = 'attribute float wspHeatSlot;\nvarying float wspSlot;\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n      wspSlot = wspHeatSlot;');
-    shader.fragmentShader = 'uniform sampler2D wspThermal;\nvarying float wspSlot;\n' + shader.fragmentShader;
+    shader.fragmentShader = 'uniform vec4 wspPadFlood;\nuniform sampler2D wspThermal;\nvarying float wspSlot;\n' + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      // Warm key from one bank plus softer fill from the other lamps around the pad.
+      // Use view-space positions so the falloff follows each part, even for a rocket passing the tower.
+      if (wspPadFlood.w > 0.) {
+        vec3 lamp = (viewMatrix * vec4(wspPadFlood.xyz, 1.)).xyz + vViewPosition;
+        float d2 = max(1., dot(lamp, lamp));
+        float falloff = 6400. / (d2 + 1500.) * (1. - smoothstep(10000., 62500., d2));
+        float key = max(0., dot(normal, lamp) * inversesqrt(d2));
+        totalEmissiveRadiance += diffuseColor.rgb * wspPadFlood.w * falloff *
+          (vec3(.075, .077, .09) + vec3(.48, .35, .21) * key);
+      }
       // Every vertex of a part carries the same slot; rounding absorbs interpolation error.
       float wspIndex = floor(wspSlot + 0.5);
       totalEmissiveRadiance += texelFetch(wspThermal, ivec2(int(mod(wspIndex, 128.0)), int(wspIndex / 128.0)), 0).rgb;`);
   };
-  variant.customProgramCacheKey = () => `${m.customProgramCacheKey()}:thermal-v3${packed() ? (ormAo ? ':orm-ao' : ':orm') : ''}`;
+  variant.customProgramCacheKey = () => `${m.customProgramCacheKey()}:thermal-v4${packed() ? (ormAo ? ':orm-ao' : ':orm') : ''}`;
   variants.set(m, variant);
   isVariant.add(variant);
   const neutral = colorBatchMaterial(m);

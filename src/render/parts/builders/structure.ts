@@ -10,11 +10,12 @@ import { Markings } from './markings';
 const PI = Math.PI;
 
 /** Recessed dark bulkhead cap (top if dir=1, bottom if dir=-1). */
-function bulkhead(r: number, y: number, dir: 1 | -1, seg = 48): THREE.BufferGeometry {
+function bulkhead(r: number, y: number, dir: 1 | -1, seg = 48, shieldSeat = false): THREE.BufferGeometry {
   const d = dir;
   const p: Profile = [
     [r, y],
-    [r * 0.92, y - d * 0.006],
+    // A decoupler supports a curved shield on a flat annulus inside the rounded shoulder.
+    shieldSeat ? [r * 0.68, y] : [r * 0.92, y - d * 0.006],
     [r * 0.62, y - d * 0.006],
     [r * 0.6, y - d * 0.016],
     [r * 0.32, y - d * 0.016],
@@ -137,7 +138,10 @@ export function buildTank(def: PartDef): THREE.Object3D {
   const shell = shellProfile(rb, yBody0, yBody1);
   // one extra ring near the aft end so engine soot (baked per craft, soot.ts) has a gradient to live on
   if (detailLevel() === 1 && shell[1][1] - yBody0 > 0.45) shell.splice(1, 0, [rb, yBody0 + 0.28]);
-  const body = lathe(shell, { segments: seg, tile, vOffset: 0.5 * tile });
+  // Paint repeats every two metres. Continue its panel lines through the roll
+  // pattern and raised welds instead of restarting the texture on each patch.
+  const wraps = 2 * Math.max(1, Math.round(PI * rb));
+  const body = lathe(shell, { segments: seg, tile, uRepeat: white ? wraps : undefined, vOffset: 0.5 * tile });
   const hid = idHash(def.id);
   weather(body, yBody0, yBody1, { soot: 0, streaks: orange ? 0.26 : white ? 0.17 : 0.1, tint: 0.95 + 0.05 * hid, seed: 1 + Math.floor(hid * 97) });
   root.add(mk(body, bodyMat, 'body'));
@@ -157,7 +161,7 @@ export function buildTank(def: PartDef): THREE.Object3D {
     for (let i = 1; i <= lands; i++) {
       const y = yBody0 + (bodyLen * i) / (lands + 1);
       const w = 0.028 + 0.008 * r;
-      paintDetail.push(lathe([[rb, y - w], [rb + 0.0045, y - w * 0.4], [rb + 0.0045, y + w * 0.4], [rb, y + w]], { segments: seg, tile, creaseAngle: PI }));
+      paintDetail.push(lathe([[rb, y - w], [rb + 0.0045, y - w * 0.4], [rb + 0.0045, y + w * 0.4], [rb, y + w]], { segments: seg, tile, uRepeat: white ? wraps : undefined, vOffset: 0.5 * tile + y - w - yBody0, creaseAngle: PI }));
     }
   }
   if (fine && finish === 'charcoal') {
@@ -213,34 +217,44 @@ export function buildTank(def: PartDef): THREE.Object3D {
   if (nStraps) root.add(mk([...straps, ...clamps], finish === 'charcoal' ? M.gunmetal() : M.aluminium(), 'clamps'));
   root.add(mk(line, orange ? M.orangeFoam() : M.aluminium(), 'pressLine'));
 
+  const roll = white && h / r > 3.5;
   if (white) {
     const livery: THREE.BufferGeometry[] = [];
     const lr = r * 0.9945;
-    if (h / r > 3.5) {
-      // roll-pattern quadrants
+    const stripe = (y0: number, y1: number, quadrant?: number) => {
+      const start = (quadrant ?? 0) / 4;
+      const part = quadrant === undefined ? 1 : 0.25;
+      const g = lathe([[lr, y0], [lr, y1]], {
+        segments: part === 1 ? seg : 16, phiStart: 2 * PI * start, phiLength: 2 * PI * part,
+        uRepeat: wraps * part, vOffset: 0.5 + y0 - yBody0,
+      });
+      const uv = g.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) + wraps * start);
+      livery.push(g);
+    };
+    if (roll) {
       const y1 = yBody1 - 0.05;
       const y0 = y1 - bodyLen * 0.28;
-      livery.push(lathe([[lr, y0], [lr, y1]], { segments: 16, phiStart: 0, phiLength: PI / 2, vOffset: 0.5 }));
-      livery.push(lathe([[lr, y0], [lr, y1]], { segments: 16, phiStart: PI, phiLength: PI / 2, vOffset: 0.5 }));
-      const z1 = yBody0 + 0.05 + bodyLen * 0.12;
       const z0 = yBody0 + 0.05;
-      livery.push(lathe([[lr, z0], [lr, z1]], { segments: 16, phiStart: PI / 2, phiLength: PI / 2, vOffset: 0.5 }));
-      livery.push(lathe([[lr, z0], [lr, z1]], { segments: 16, phiStart: (3 * PI) / 2, phiLength: PI / 2, vOffset: 0.5 }));
+      const z1 = z0 + bodyLen * 0.12;
+      stripe(y0, y1, 0);
+      stripe(y0, y1, 2);
+      stripe(z0, z1, 1);
+      stripe(z0, z1, 3);
     } else {
       const y = yBody1 - 0.05 - r * 0.06;
-      for (const dy of [0, -0.07 - r * 0.04]) livery.push(lathe([[lr, y + dy - 0.018 - r * 0.012], [lr, y + dy]], { segments: seg }));
+      for (const dy of [0, -0.07 - r * 0.04]) stripe(y + dy - 0.018 - r * 0.012, y + dy);
     }
     root.add(mk(livery, M.charcoalPanel(), 'livery'));
   }
-  tankMarkings(def, root, rb, yBody1, yBody0, finish);
+  tankMarkings(def, root, rb, yBody1, yBody0, finish, roll);
   return root;
 }
 
 /** Manufacturer badge, part plate, program wordmark/flag and propellant stencils on a tank body. */
-function tankMarkings(def: PartDef, root: THREE.Object3D, rb: number, yTop: number, yBot: number, finish: string) {
+function tankMarkings(def: PartDef, root: THREE.Object3D, rb: number, yTop: number, yBot: number, finish: string, roll: boolean) {
   const D = new Markings(def);
   const dark = finish === 'charcoal';
-  const ink = dark ? '#e9e7e1' : '#24272c';
   const lo = yBot + 0.03;
   const hi = yTop - 0.03;
   const span = hi - lo;
@@ -264,12 +278,23 @@ function tankMarkings(def: PartDef, root: THREE.Object3D, rb: number, yTop: numb
     const hi2 = Math.min(0.12 + 0.18 * r, span * 0.3);
     D.cyl(r, ins, { y: hi - hi2 * 0.8, phi: PI * 0.78, height: hi2 });
   }
-  if (span > 0.8) {
-    const ox = decals.text('LOX', { stencil: true, color: ink });
-    const fu = decals.text('FUEL', { stencil: true, color: ink });
-    const ht = 0.035 + 0.03 * r;
-    D.cyl(r, ox, { y: hi - ht * 1.2, phi: PI * 0.25, height: ht });
-    D.cyl(r, fu, { y: lo + hp * 2 + ht, phi: PI * 0.25, height: ht });
+  if (span > 0.8 && detailLevel() === 1) {
+    // Capped service fittings. The upper label sits on black roll paint on tall
+    // white tanks and below the two narrow stripes on shorter tanks.
+    const size = Math.min(0.085, r * 0.09);
+    const port = (name: string, y: number, lightInk: boolean) => {
+      const phi = PI * 0.292;
+      const label = decals.text(name, { stencil: true, color: lightInk ? '#f3f1e9' : '#20242b', weight: 900 });
+      const ht = size * 1.05;
+      D.cyl(r, label, { y, phi: phi - (size * 2.05 + ht * label.aspect / 2) / r, height: ht });
+      const fit = (g: THREE.BufferGeometry) => g.rotateX(PI / 2).translate(0, y, rb).rotateY(phi);
+      const flange: Profile = [[size, -0.01], [size, 0.009], [size * 0.85, 0.014], [0, 0.014]];
+      root.add(mk(fit(lathe(flange, { segments: 12 })), finish === 'steel' || dark ? M.gunmetal() : M.aluminium(), 'portFlange'));
+      root.add(mk(fit(cyl(size * 0.54, size * 0.54, 0.009, 6, 0.018)), M.darkMetal(), 'portCap'));
+    };
+    const inset = roll ? span * 0.16 : finish === 'white' ? Math.max(0.34, 0.18 + 0.17 * r) : span * 0.105;
+    port('LOX', hi - inset, dark || roll);
+    port('FUEL', lo + span * 0.28, dark);
   }
   if (finish !== 'steel' && span > 1.6 && r > 0.45) {
     // program wordmark down the front (between the roll-pattern blocks) with the flag above it
@@ -580,7 +605,7 @@ export function buildDecoupler(def: PartDef): THREE.Object3D {
   const rv = r * 0.995;
   const band = lathe([[rb, -g], [rv, -g * 0.6], [rv, -g * 0.16], [rv * 0.985, 0], [rv, g * 0.16], [rv, g * 0.6], [rb, g]], { segments: seg });
   root.add(mk(band, M.steel(), 'clampBand'));
-  root.add(mk([bulkhead(r * 0.98, h / 2, 1, 40), bulkhead(r * 0.98, -h / 2, -1, 40)], M.darkMetal()));
+  root.add(mk([bulkhead(r * 0.98, h / 2, 1, 40, true), bulkhead(r * 0.98, -h / 2, -1, 40)], M.darkMetal()));
   const nb = Math.round(12 * r + 8);
   const bs = 0.01 + 0.006 * r;
   root.add(mk([...boltRing(r, h / 2 - fl / 2, nb, bs), ...boltRing(r, -h / 2 + fl / 2, nb, bs)], M.chrome(), 'bolts'));

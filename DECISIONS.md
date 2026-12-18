@@ -2175,3 +2175,15 @@ moves inside one session still use `game.set({ scene })`.
   sampling to nearby rays and shade the opacity-weighted depth once to bound the cost. Medium keeps the thin shell.
 - Exhaust uses the engine's rated loss of specific impulse at sea level as a proxy for nozzle expansion.
   This affects the rendering only. Standard stays approachable, with more demanding physics reserved for Real.
+
+## Flight surfaces and atmospheric entry (2026-12-18)
+
+- Keep part detail in the shared finishes, mesh templates and sky reflection bake. Panel spacing follows
+  physical dimensions across the tank, paint bands and welds. The texture recipe version invalidates the
+  previous surfaces once. Launch plumbing joins existing site batches.
+- Crater shadows and ejecta shade the same terrain that the landing simulation uses. Small relief fades
+  with pixel footprint. The coloured shallows use mesh depth where available, since a photograph of a
+  coastline alone cannot locate the waterline in three dimensions.
+- A single additive bow and wake follow the leading part. Air speed, local sound speed and the atmosphere's
+  heating coefficient drive the glow, while the incoming skin temperature drives shedding. Render-only
+  fragments decelerate in the surrounding air frame. Damage, ablator use and part loss stay in the simulation.
