@@ -25,17 +25,18 @@ export interface CrewCardsProps {
   eva: Telemetry['eva'];
   mapMode: boolean;
   noControl: boolean;
+  launchShot?: Telemetry['feel']['launchShot'];
   cameraMode: Telemetry['feel']['cameraMode'];
   /** Must be referentially stable (Hud passes a forwarding object) for the memo to hold. */
   cb: HudCallbacks;
 }
 
 /** Re-renders only when crew, EVA state, map/camera mode or control authority change (not at telemetry rate). */
-export const CrewCards = memo(function CrewCards({ crew, eva, mapMode, noControl, cameraMode, cb }: CrewCardsProps) {
+export const CrewCards = memo(function CrewCards({ crew, eva, mapMode, noControl, cameraMode, launchShot, cb }: CrewCardsProps) {
   const t = { crew, eva, mapMode, noControl };
   const bindings = useSyncExternalStore(subscribeBindings, getBindings);
   const key = (a: Parameters<typeof bindingLabel>[0]) => bindingLabel(a, bindings);
-  const cam = cameraModeInfo(cameraMode, !!eva);
+  const cam = launchShot ? { label: 'Live · ' + launchShot, hint: 'Orbit or zoom to take over' } : cameraModeInfo(cameraMode, !!eva);
   const shown = t.crew.slice(0, MAX_CARDS);
   return (
     <div className="crew-dock">

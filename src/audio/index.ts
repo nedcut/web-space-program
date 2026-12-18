@@ -111,6 +111,7 @@ export class GameAudio {
   private voices = new Map<EngineType, EngineVoice>();
   private wind?: Layer;
   private buffet?: Layer;
+  private exhaust?: Layer;
   private plasma?: Layer;
   private sources = new Set<AudioScheduledSourceNode>();
   private nodes = new Set<AudioNode>();
@@ -243,6 +244,7 @@ export class GameAudio {
           whine: ['jet', 'afterburner', 'ion', 'nuclear'].includes(type) ? this.gated(this.oscillatorLoop(type === 'ion' ? 1800 : 120)) : undefined });
       }
       this.wind = this.gated(this.loop('pink', 'highpass', 450));
+      this.exhaust = this.gated(this.loop('crackle', 'bandpass', 850));
       this.buffet = this.gated(this.loop('brown', 'lowpass', 35));
       this.plasma = this.gated(this.loop('pink', 'bandpass', 1600));
       for (const [name, kind, cutoff] of [
@@ -336,6 +338,9 @@ export class GameAudio {
     this.duck = musicDuck(totalThrust, state.dynamicPressure, state.reentryHeat);
     if (this.musicGain) this.target(this.musicGain.gain, this.musicLevel(), 0.5);
     const distance = distanceGain(state.cameraDistance);
+    // High frequencies fall away first at range. Keep the low exhaust bed audible on a distant microphone.
+    const clarity = 0.24 + 0.76 * distance;
+    let rocketPower = 0;
     const pitch = dopplerPitch(state.cameraRadialVelocity ?? 0, state.ambientPressure);
     this.effectsMix = state.timeWarp > 1 ? 0 : state.inMapView ? 0.18 : 1;
     this.target(this.effects.gain, this.effectsMix * this.sfxVolume);
@@ -347,9 +352,17 @@ export class GameAudio {
         thrust += unit(engine.thrustFraction); count += engine.count; size += (engine.size ?? 1) * engine.count;
       }
       thrust = unit(thrust); size /= Math.max(1, count);
+      if (type === 'kerolox' || type === 'methalox' || type === 'hydrolox' || type === 'aerospike' || type === 'solid') {
+        rocketPower += thrust;
+      }
       if (voice.previousThrust !== undefined && this.previousVessel === state.vesselId && state.timeWarp <= 1) {
         const transition = engineTransition(voice.previousThrust, thrust);
-        if (transition === 'ignite') { this.burst(0.24, 0.12 * distance * (0.12 + air), 900, 'lowpass', 'brown'); }
+        if (transition === 'ignite') {
+          this.burst(0.24, 0.12 * distance * (0.12 + air), 900, 'lowpass', 'brown');
+          // Short pressure front, then a longer pad reflection under the sustained roar.
+          const reflection = unit(state.launchRumble ?? 0) * Math.sqrt(thrust) * air * distance;
+          if (reflection > 0.01) this.burst(1.25, 0.42 * reflection, 155, 'lowpass', 'pink');
+        }
         if (transition === 'shutdown') this.burst(0.22, 0.045 * distance * (0.12 + air), 1800, 'bandpass', 'pink');
       }
       voice.previousThrust = thrust;
@@ -357,7 +370,7 @@ export class GameAudio {
       const timbre = TIMBRE[type];
       const amplitude = engineLoudness(thrust, state.ambientPressure) * distance * timbre.gain;
       if (this.level(voice.roar.gain, amplitude * (0.08 + 0.92 * air) * 0.32, type === 'jet' || type === 'afterburner' ? 0.7 : 0.08)) {
-        this.target(voice.roar.filter.frequency, 100 + timbre.cutoff * air * (0.25 + thrust * 0.75) * color * pitch);
+        this.target(voice.roar.filter.frequency, 100 + timbre.cutoff * clarity * air * (0.25 + thrust * 0.75) * color * pitch);
         this.target(voice.roar.source.playbackRate, pitch);
       }
       if (this.level(voice.rumble.gain, amplitude * 0.48)) {
@@ -370,6 +383,13 @@ export class GameAudio {
           this.target(voice.whine.source.frequency, (type === 'ion' ? 1400 : type === 'nuclear' ? 55 : 280) * (0.4 + thrust * 1.6) * color * pitch, spool);
       }
       if (voice.crackle && this.level(voice.crackle.gain, amplitude * air * 0.12)) this.target(voice.crackle.source.playbackRate, pitch);
+    }
+    // One shared, gated exhaust layer for the whole stack. Break up the noise loop with uneven surges.
+    const power = Math.sqrt(unit(rocketPower)) * air * distance;
+    if (this.exhaust && this.level(this.exhaust.gain, power * (0.19 + 0.1 * unit(state.launchRumble ?? 0)))) {
+      const surge = 1 + 0.12 * Math.sin(ctx.currentTime * 11) + 0.08 * Math.sin(ctx.currentTime * 17);
+      this.target(this.exhaust.filter.frequency, (480 + 950 * unit(rocketPower)) * clarity * pitch * surge);
+      this.target(this.exhaust.source.playbackRate, pitch * surge);
     }
     const aero = windGain(state.dynamicPressure) * air * distance;
     if (this.wind && this.level(this.wind.gain, aero * 0.25))
@@ -465,6 +485,11 @@ export class GameAudio {
   controlCue(up = true): void { this.tone(up ? 520 : 390, 0.09, 0.055, 'sine', up ? 780 : 260, 0, true); }
   chuteDeploy(): void { this.burst(0.65, 0.17, 1800, 'bandpass', 'pink'); this.tone(130, 0.12, 0.1, 'triangle', 65); }
   legDeploy(): void { this.tone(220, 0.3, 0.06, 'triangle', 120); this.burst(0.08, 0.08, 700, 'lowpass'); }
+  countdownTick(seconds: number): void {
+    // Interface bus, one pulse per actual count edge. Nothing queued across a hold or staging lock.
+    const frequency = seconds === 0 ? 1320 : 880;
+    this.tone(frequency, seconds === 0 ? 0.32 : 0.16, 0.085, 'sine', frequency, 0, true);
+  }
   uiClick(): void { this.tone(620, 0.045, 0.065, 'sine', 420, 0, true); }
   uiHover(): void {
     const now = this.context?.currentTime ?? 0;
@@ -541,7 +566,7 @@ export class GameAudio {
     for (const voice of this.voices.values()) {
       for (const layer of [voice.roar, voice.rumble, voice.crackle, voice.whine]) if (layer) this.level(layer.gain, 0);
     }
-    for (const layer of [...this.mechanics.values(), this.wind, this.buffet, this.plasma]) if (layer) this.level(layer.gain, 0);
+    for (const layer of [...this.mechanics.values(), this.wind, this.buffet, this.exhaust, this.plasma]) if (layer) this.level(layer.gain, 0);
     // Flight no longer calls update(): disconnect the layers once their fades have finished.
     if (this.gateSweep !== undefined) clearTimeout(this.gateSweep);
     this.gateSweep = setTimeout(() => this.sweepGates(), 8000);

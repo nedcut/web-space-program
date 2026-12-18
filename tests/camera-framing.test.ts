@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { cameraModeCycle, FlightCamera, nextCameraMode, type CameraFrame } from '../src/flight/camera';
 import {
-  hudLensShift, LIFTOFF_DOLLY, liftoffDollyPitch, liftoffDollyScale, LiftoffDetector, MAX_LENS_SHIFT, smootherstep,
+  hudLensShift, LaunchSequence, LIFTOFF_DOLLY, liftoffDollyPitch, liftoffDollyScale, LiftoffDetector, MAX_LENS_SHIFT, smootherstep,
   speedFovBoost, TOWER_MIN_FOV, towerAvailable, towerFov, towerRevertDistance,
 } from '../src/flight/cameraFraming';
 
@@ -198,5 +198,47 @@ describe('tower camera', () => {
     cam.update(frame({ radius: 15 }), 1 / 60);
     expect(cam.camera.position.length()).toBeCloseTo(cam.distance, 3);
     expect(cam.camera.fov).toBeCloseTo(60, 6);
+  });
+});
+
+describe('launch broadcast', () => {
+  it.each([30, 60, 144])('holds for clearance and returns to the same Auto framing at %i Hz', hz => {
+    const cam = new FlightCamera();
+    const dt = 1 / hz;
+    const eye = new THREE.Vector3(250, 0, 0);
+    const f = frame({ eye });
+    cam.update(f, dt);
+    const original = cam.camera.position.clone();
+    const seq = cam.launch = new LaunchSequence();
+    seq.update(dt, 3, true, false, 5, 5);
+    cam.update(f, dt);
+    expect(cam.camera.position.equals(eye)).toBe(true);
+    const wide = cam.camera.fov;
+    seq.update(dt, null, true, false, 5, 5);
+    cam.update(f, dt);
+    expect(cam.camera.fov).toBeLessThan(wide);
+    for (let i = 0; i < hz * 6 - 1; i++) seq.update(dt, null, false, true, 100, 5);
+    expect(seq.shot).toBe('tower');
+    for (let i = 0; i < hz; i++) seq.update(dt, null, false, true, 20, 5);
+    expect(seq.shot).toBe('tower');
+    seq.update(dt, null, false, true, 100, 5);
+    expect(seq.shot).toBe('track');
+    cam.update(f, dt);
+    expect(cam.camera.position.z).toBeLessThan(0);
+    for (let i = 0; i < hz; i++) seq.update(0, null, false, true, 100, 5);
+    expect(seq.trackWeight).toBe(1);
+    let frames = 0;
+    while (seq.update(dt, null, false, true, 100, 5) && ++frames < 8 * hz) cam.update(f, dt);
+    expect(Math.abs(frames / hz - 7)).toBeLessThanOrEqual(1.01 / hz);
+    expect(cam.camera.position.distanceTo(original)).toBeLessThan(0.001);
+    expect(cam.mode).toBe('auto');
+  });
+
+  it('gives up on a failed departure or a loss of thrust', () => {
+    const stalled = new LaunchSequence();
+    expect(stalled.update(3, null, true, false, 0, 5)).toBe(false);
+    const cutoff = new LaunchSequence();
+    cutoff.update(1, null, false, true, 10, 5);
+    expect(cutoff.update(0.1, null, false, false, 10, 5)).toBe(false);
   });
 });

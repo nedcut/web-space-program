@@ -152,6 +152,7 @@ export function SettingsPanel({ onClose, world }: { onClose: () => void; world?:
       <Row label="Restrict disconnected probes" keywords="comms signal"><Toggle aria-label="Restrict disconnected probes" checked={settings.commsRestrictControl ?? true} onChange={e => updateSettings({ commsRestrictControl: e.target.checked })} /></Row>
       {check('commsOverlay', 'Show comms links in map view')}
       {check('launchCountdown', 'Launch countdown (3-2-1 before clamp release)')}
+      {check('launchBroadcast', 'Cinematic launch camera', 'In Auto, watch liftoff from the tower, then follow the climb. Orbit or zoom to take over. Off with reduced motion.')}
       {check('flightHints', 'Contextual flight tips (once per save)')}
       {check('autoShowRcsPad', 'Open RCS translation pad when docking (until dismissed)')}
     </>,

@@ -11,7 +11,7 @@ const FUEL_RESOURCES = ['liquidFuel', 'oxidizer', 'solidFuel', 'xenon', 'monopro
 const WARP_RATES = [1, 5, 10, 50, 100, 1000, 10000, 100000, 1000000];
 
 // Camera displacement is sampled against real wall time, never the accelerated simulation clock.
-const cameraHistory = new WeakMap<FlightController, { distance: number; time: number; vessel: string; engines: AudioState['engines']; neighbors: { x: number; y: number; z: number; thrust: number }[]; fairings: number; mechanics: Map<number, boolean>; sample: AudioState & { situation: MusicSituation } }>();
+const cameraHistory = new WeakMap<FlightController, { shot: string; distance: number; time: number; vessel: string; engines: AudioState['engines']; neighbors: { x: number; y: number; z: number; thrust: number }[]; fairings: number; mechanics: Map<number, boolean>; sample: AudioState & { situation: MusicSituation } }>();
 
 export function updateAudio(this: FlightController, internals: FlightControllerInternals, wv: WorldVessel | null): void {
   if (!internals.audio) return;
@@ -24,8 +24,11 @@ export function updateAudio(this: FlightController, internals: FlightControllerI
   const now = performance.now() / 1000;
   let history = cameraHistory.get(this);
   if (history && history.vessel === st.id && now - history.time < 0.05) return;
+  // Orbit distance is a player setting. The range and tracking cameras can be hundreds of metres away from it.
+  const shot = this.mapMode ? 'map' : this.cam.launch?.shot ?? this.cam.mode;
+  const distance = shot === 'tower' || shot === 'track' ? this.cam.camera.position.length() : this.cam.distance;
   if (!history || history.vessel !== st.id) {
-    history = { distance: this.cam.distance, time: now, vessel: st.id, fairings: -1, mechanics: new Map(),
+    history = { shot, distance, time: now, vessel: st.id, fairings: -1, mechanics: new Map(),
       sample: { engines: [], ambientPressure: 0, airspeed: 0, mach: 0, dynamicPressure: 0, rcsActive: 0,
         reentryHeat: 0, inMapView: false, timeWarp: 1, cameraDistance: 0, situation: { scene: 'flight' } },
       engines: (['kerolox', 'hydrolox', 'solid', 'methalox', 'ion', 'monoprop', 'jet', 'afterburner', 'nuclear', 'aerospike'] as EngineType[]).map(type => ({ type, thrustFraction: 0, count: 0, size: 0 })),
@@ -59,8 +62,9 @@ export function updateAudio(this: FlightController, internals: FlightControllerI
   if (mechanismChanged) internals.audio.legDeploy();
   for (const uid of history.mechanics.keys()) if (!st.cache.byUid.has(uid)) history.mechanics.delete(uid);
   const tm = st.telemetry;
-  const radial = now > history.time ? (this.cam.distance - history.distance) / (now - history.time) : 0;
-  history.distance = this.cam.distance; history.time = now;
+  // A cut changes microphones instantly, without a spurious Doppler sweep.
+  const radial = shot === history.shot && now > history.time ? (distance - history.distance) / (now - history.time) : 0;
+  history.shot = shot; history.distance = distance; history.time = now;
   for (const e of history.engines) { e.thrustFraction = thrustGain(e.thrustFraction) ** 2; e.size! /= Math.max(1, e.count); }
   if (history.fairings >= 0 && fairings < history.fairings) internals.audio.fairing();
   history.fairings = fairings;
@@ -122,7 +126,7 @@ export function updateAudio(this: FlightController, internals: FlightControllerI
   sample.reentryHeat = internals.reentryHeat;
   sample.inMapView = this.mapMode;
   sample.timeWarp = this.world.warp.mode === 'rails' ? WARP_RATES[this.world.warp.index] : 1;
-  sample.cameraDistance = this.cam.distance;
+  sample.cameraDistance = distance;
   sample.cameraRadialVelocity = radial;
   sample.situation.bodyId = wv.body;
   sample.situation.parentId = this.world.universe.body(wv.body).parent;

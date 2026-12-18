@@ -15,6 +15,7 @@ const HUD_BOTTOM_EXTRA_PX = 70;
 
 /** Camera reference frames and continuity across liftoff, contact, staging and tower-mode changes. */
 export class FlightCameraRig {
+  countdown: number | null = null;
   private readonly raycaster = new THREE.Raycaster();
   constructor(private world: World, private cam: FlightCamera, private drive: { yaw: number; pitch: number; zoom: number }) {}
 
@@ -49,7 +50,8 @@ export class FlightCameraRig {
     const agl = Number.isFinite(tel.altitudeAGL) ? tel.altitudeAGL : alt;
     const settings = game.get().settings;
     let rumble = 0;
-    const shake = cameraShakeScale(settings);
+    const reduce = settings.reduceMotion || this.reducedMotion?.matches;
+    const shake = reduce ? 0 : cameraShakeScale(settings);
     // No vibration while paused or under physics warp (a 4× rumble is noise, not feel).
     if (shake > 0 && !paused && warpRate(this.world.warp) <= 1) {
       rumble = flightRumble(tel.thrust, st.mass * body.surfaceGravity, agl, tel.dynamicPressure, tel.mach) * shake;
@@ -67,9 +69,16 @@ export class FlightCameraRig {
     const pw = qRotate(q, po);
     // Liftoff: the auto camera eases back from the pad framing (an automatic camera move, so not with reduced motion).
     const grounded = st.situation !== 'flying' || wv.mode === 'prelaunch';
-    if (this.liftoff.update(st.id, grounded, tel.thrust > 0, paused ? 0 : dt) && !settings.reduceMotion) this.cam.startLiftoff();
-    if (this.cam.mode !== 'tower') this.tower = null;
-    const eye = this.cam.mode === 'tower' ? this.towerEye(wv, origin, bodyState.position, t, agl, site) : null;
+    const step = paused ? 0 : dt;
+    if (this.cam.launch && (!settings.launchBroadcast || reduce || this.cam.orbiting || warpRate(this.world.warp) > 1 ||
+      this.world.active !== wv || !this.cam.launch.update(step, this.countdown, grounded, tel.thrust > 0, agl, st.cache.boundingRadius))) {
+      this.cam.launch = null;
+    }
+    if (this.liftoff.update(st.id, grounded, tel.thrust > 0, step) && !reduce && !this.cam.launch) this.cam.startLiftoff();
+    const tower = this.cam.mode === 'tower' || this.cam.launch?.shot === 'tower';
+    if (!tower) this.tower = null;
+    const eye = tower ? this.towerEye(wv, origin, bodyState.position, t, agl, site) : null;
+    if (tower && !eye) this.cam.launch = null;
     if (this.cam.mode === 'tower' && !eye) {
       this.cam.mode = 'auto';
       this.world.message(`Camera: ${CAMERA_MODE_INFO.auto.label} — ${CAMERA_MODE_INFO.auto.hint}`, 'info', 2.5);
@@ -105,14 +114,16 @@ export class FlightCameraRig {
         : undefined,
       rumble,
       motionEnabled: shake > 0,
-      lensShift,
+      // Leave headroom below the altimeter as the long lens tightens.
+      lensShift: this.cam.launch?.shot === 'tower' ? Math.min(lensShift, 0.07) : lensShift,
       frameCentre: mid,
-      fovBoost: settings.reduceMotion ? 0 : speedFovBoost(tel.dynamicPressure, spaceBlend),
+      fovBoost: reduce ? 0 : speedFovBoost(tel.dynamicPressure, spaceBlend),
       eye,
       eva: !!st.eva,
     }, dt);
   }
 
+  private readonly reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   private readonly liftoff = new LiftoffDetector();
   private readonly camEye = new THREE.Vector3();
   private readonly camMid = new THREE.Vector3();
@@ -153,12 +164,18 @@ export class FlightCameraRig {
       const look = u.ephem.toBodyFixed(wv.body, { x: c.x, y: c.y, z: c.z }, t);
       let h = sub(look, scale(upF, dot(look, upF)));
       if (length(h) < 1e-6) h = cross(upF, Math.abs(upF.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 });
+      // The pad feed has a surveyed bearing: south, slightly east of the trench. The service tower
+      // sits beside the stack and the line of sight passes between the masts. No site mesh scan at T-0.
+      if (this.cam.launch) {
+        const east = cross({ x: 0, y: 0, z: 1 }, upF);
+        h = add(cross(east, upF), scale(east, 0.22));
+      }
       h = normalize(h);
       const side = cross(upF, h);
       const place = towerPlacement(radius);
       const rot = u.ephem.bodyRotation(wv.body, t);
       const ground = sub(fixedRel, scale(upF, agl));
-      const blockers = this.towerBlockers(site);
+      const blockers = this.cam.launch ? [] : this.towerBlockers(site);
       let first: Vec3 | null = null;
       for (let k = 0; k < 8; k++) {
         const b = (k * Math.PI) / 4;

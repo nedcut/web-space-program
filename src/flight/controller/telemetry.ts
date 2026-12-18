@@ -393,6 +393,7 @@ export function telemetry(this: FlightController, internals: FlightControllerInt
     feel: {
       alerts,
       cameraMode: this.cam.mode,
+      launchShot: this.cam.launch?.shot,
       stagedCount: this.stagedCount,
       warpTargets: this.network || this.assist ? [] : warpTargets(w).map((o) => ({ id: o.id, label: o.label, in: o.time - w.ut })),
       warpTo: warpTo ? { label: warpTo.label, remaining: Math.max(0, warpTo.time - w.ut) } : null,

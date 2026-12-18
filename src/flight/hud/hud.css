@@ -17,6 +17,8 @@
 .hud-messages { display: flex; flex-direction: column; gap: 4px; align-items: center; pointer-events: none !important; margin-top: 4px; }
 .hud-messages > * { pointer-events: none; }
 .hud-msg { max-width: min(440px, 40vw); overflow-wrap: anywhere; padding: 6px 14px; font-size: 13px; }
+/* Keep the stack and plume clear during the live launch shots. Alerts stay on centre. */
+.hud-messages.broadcast .hud-msg { transform: translateX(calc(50% + 7vw / var(--hud-scale))); max-width: min(360px, calc(35vw / var(--hud-scale))); }
 .hud-msg.warn { color: var(--warn); }
 .hud-msg.bad { color: var(--bad); }
 .hud-right { position: absolute; right: 10px; top: 10px; bottom: 10px; width: 340px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }

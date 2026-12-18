@@ -498,8 +498,8 @@ it('keeps silent continuous layers out of the audio graph and reconnects them wh
     expect(connected()).toBe(0);
     audio.update(state);
     const flying = connected();
-    // Kerolox roar and rumble, wind, buffet and plasma: not the other engine types, mechanics or neighbours.
-    expect(flying).toBe(5);
+    // Kerolox roar, rumble and exhaust, wind, buffet and plasma: not the other engine types, mechanics or neighbours.
+    expect(flying).toBe(6);
     const quiet: AudioState = { ...state, engines: [], ambientPressure: 0, dynamicPressure: 0, reentryHeat: 0, rcsActive: 0 };
     audio.update(quiet);
     expect(connected()).toBe(flying); // still fading out

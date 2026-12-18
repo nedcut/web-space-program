@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { bindingLabel } from '../../input/bindings';
+import type { LaunchSequence } from '../cameraFraming';
 import { Button, Panel } from '../../ui/components';
 import { formatDuration } from '../../ui/format';
 import type { FlightAlert } from '../alerts';
@@ -12,6 +14,7 @@ import './feel.css';
 export interface FeelTelemetry {
   alerts: FlightAlert[];
   cameraMode: CameraMode;
+  launchShot?: LaunchSequence['shot'];
   stagedCount: number;
   warpTargets: { id: WarpTargetId; label: string; in: number }[];
   warpTo: { label: string; remaining: number } | null;
@@ -81,12 +84,12 @@ export function WarpToControl({ feel, onWarpTo, onCancel }: { feel: FeelTelemetr
   );
 }
 
-export function Countdown({ value }: { value: number | null }) {
+export function Countdown({ value, broadcast }: { value: number | null; broadcast?: boolean }) {
   if (value === null) return null;
   return (
-    <div className="feel-countdown" aria-live="assertive">
-      <div key={value} className="n">{value}</div>
-      <div className="label">Space to launch now</div>
+    <div className={broadcast ? "feel-countdown broadcast panel" : "feel-countdown"} aria-live="assertive">
+      <div key={value} className="n">{broadcast && 'T−'}{value}</div>
+      <div className="label">{bindingLabel('stage')} to launch now</div>
     </div>
   );
 }
