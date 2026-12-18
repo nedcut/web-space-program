@@ -38,6 +38,9 @@ button.feel-alert.silenced { cursor: default; animation: none; }
 .feel-countdown .n { font-family: var(--mono); font-size: 64px; font-weight: 200; color: var(--accent-2); text-shadow: 0 0 24px rgba(237, 189, 123, 0.6); }
 .feel-countdown .label { margin-top: 2px; }
 
+.feel-countdown.broadcast { left: 30%; top: 25%; padding: 10px 16px; }
+.feel-countdown.broadcast .n { font-size: 32px; font-weight: 500; letter-spacing: .06em; }
+
 /* First-flight hint card. */
 .feel-hint { position: static; width: 246px; padding: 10px 12px; font-size: 12px; line-height: 1.45; pointer-events: auto; display: flex; gap: 8px; align-items: flex-start; }
 .feel-hint .kbd { font-family: var(--mono); border: 1px solid var(--panel-border); border-radius: 4px; padding: 0 5px; }

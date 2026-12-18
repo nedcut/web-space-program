@@ -88,3 +88,31 @@ export function towerPlacement(radius: number): { distance: number; height: numb
 export function towerAvailable(solidSurface: boolean, altitudeAGL: number, radius: number): boolean {
   return solidSurface && altitudeAGL < towerRevertDistance(radius) * 0.5;
 }
+
+/** One pad departure. The countdown belongs to staging, so a hold, skip or cancellation never depends on this clock. */
+export class LaunchSequence {
+  shot: 'tower' | 'track' = 'tower';
+  private waiting = 0;
+  private climb = 0;
+  private tracking = 0;
+  /** Start wide, then tighten the tower lens through the count. */
+  zoom = 1;
+  /** Tracking offset fades to zero at handoff, leaving the player's orbit angles and zoom intact. */
+  get trackWeight() { return this.shot === 'track' ? 1 - smootherstep(this.tracking / 7) : 0; }
+
+  update(dt: number, countdown: number | null, grounded: boolean, thrusting: boolean, agl: number, radius: number): boolean {
+    this.zoom = 1.4 - 0.55 * smootherstep((countdown ?? 0) / 3);
+    if (countdown !== null) return true;
+    if (grounded || !thrusting) {
+      this.waiting += dt;
+      return this.climb === 0 && this.waiting < 3;
+    }
+    this.climb += dt;
+    // Keep the moving eye out of the pad structures on a slow or failed ascent.
+    if (this.shot === 'tower') {
+      if (this.climb >= 6 && agl > Math.max(60, radius * 3)) this.shot = 'track';
+      else if (this.climb >= 10) return false;
+    } else this.tracking += dt;
+    return this.tracking < 7;
+  }
+}

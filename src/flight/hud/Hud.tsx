@@ -396,7 +396,7 @@ export function Hud({ t, cb, navball, dock, precision, stageProgress, gamepadCon
       <div className="hud-top">
         <Altimeter t={t} cb={cb} imperial={imperial} />
         {showOrbit && <OrbitStrip t={t} distance={distance} />}
-        <div className="hud-messages" role="log" aria-live="polite" aria-relevant="additions" aria-label="Flight notifications">
+        <div className={t.feel.launchShot ? 'hud-messages broadcast' : 'hud-messages'} role="log" aria-live="polite" aria-relevant="additions" aria-label="Flight notifications">
           <AlertStack alerts={t.feel.alerts} onSilence={cb.onSilenceAlert} />
           {t.messages.map((m) => (
             <Panel key={m.id} className={`hud-msg ${m.level}`}>{m.text}</Panel>
@@ -410,7 +410,7 @@ export function Hud({ t, cb, navball, dock, precision, stageProgress, gamepadCon
         <div className="app-stack">
           {docked.map(a => <AppWindow key={a.id} app={a} scale={settings.hudScale} escTarget={a.id === escTarget} onClose={() => closeApp(a.id)} onMove={(x, y) => apps.move(a.id, x, y)} onDock={() => apps.dock(a.id)} size={sizes[a.id]} onResize={size => setSize(a.id, size)} />)}
         </div>
-        <CrewCards crew={t.crew} eva={t.eva} mapMode={t.mapMode} noControl={t.noControl} cameraMode={t.feel.cameraMode} cb={stableCb} />
+        <CrewCards crew={t.crew} eva={t.eva} mapMode={t.mapMode} noControl={t.noControl} cameraMode={t.feel.cameraMode} launchShot={t.feel.launchShot} cb={stableCb} />
       </div>
       {floating.map(a => <AppWindow key={a.id} app={a} pos={apps.state.pos[a.id]} scale={settings.hudScale} escTarget={a.id === escTarget} onClose={() => closeApp(a.id)} onMove={(x, y) => apps.move(a.id, x, y)} onDock={() => apps.dock(a.id)} size={sizes[a.id]} onResize={size => setSize(a.id, size)} />)}
 
@@ -421,7 +421,7 @@ export function Hud({ t, cb, navball, dock, precision, stageProgress, gamepadCon
         {dockingShown && <DockingIndicator d={t.docking} hasTarget={t.target?.kind === 'vessel'} />}
       </div>
 
-      <Countdown value={t.feel.countdown} />
+      <Countdown value={t.feel.countdown} broadcast={!!t.feel.launchShot} />
       {highlight && partScreen && !t.mapMode && <PartHighlight uids={highlight} at={partScreen} scale={settings.hudScale} strong={!!picked} />}
       {partScreenInto && !t.mapMode && <PortHighlight marks={portMarks} at={partScreenInto} scale={settings.hudScale} />}
     </div>

@@ -28,3 +28,24 @@ it('uses absolute firing thrust without dilution from unlit installed stages', (
   const sample=audio.update.mock.calls[0][0];
   expect(sample.engines.reduce((sum:number,e:{thrustFraction:number})=>sum+e.thrustFraction,0)).toBeCloseTo(9000/3300000);
 });
+
+it('uses actual tower range and measures recession only between samples from the same shot', () => {
+  const world = new World(new Universe('standard'), PART_CATALOG, 1000);
+  const vessel = world.launch(buildOrbiter());
+  const samples: number[][] = [];
+  const audio = { setPaused() {}, update(s: { cameraDistance: number; cameraRadialVelocity: number }) {
+    samples.push([s.cameraDistance, s.cameraRadialVelocity]);
+  } };
+  let range = 20, now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const cam = { mode: 'auto', distance: 20, camera: { position: { length: () => range }, matrixWorld: { elements: [] } } };
+  const controller = { world, cam, input: { state: {} } } as unknown as FlightController;
+  const sample = (mode: string, metres: number) => {
+    cam.mode = mode; range = metres; now += 100;
+    updateAudio.call(controller, { audio, reentryHeat: 0 } as unknown as FlightControllerInternals, vessel);
+  };
+  try {
+    sample('auto', 20); sample('tower', 400); sample('tower', 410); sample('auto', 20);
+    expect(samples).toEqual([[20, 0], [400, 0], [410, expect.closeTo(100)], [20, 0]]);
+  } finally { clock.mockRestore(); }
+});

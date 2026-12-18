@@ -58,7 +58,7 @@ import { cross, dot, length, normalize, sub, type Vec3 } from '../util/vec3';
 import { type AssistId, type AssistOptions } from './assist';
 import { landingLight, type LandingLight } from '../game/landingLight';
 import { cameraModeCycle, cameraModeInfo, FlightCamera } from './camera';
-import { towerAvailable } from './cameraFraming';
+import { LaunchSequence, towerAvailable } from './cameraFraming';
 import * as assist from './controller/assist';
 import * as audio from './controller/audio';
 import type { FlightControllerInternals } from './controller/internals';
@@ -294,7 +294,7 @@ export class FlightController {
       if (active) {
         if (this.network || !this.world.active) return false;
         this.photoWasPaused = this.paused; this.paused = true;
-        this.setMapMode(false); this.cam.clearLensShift();
+        this.setMapMode(false); this.cam.launch = null; this.cam.clearLensShift();
       }
       else this.paused = this.photoWasPaused;
       return true;
@@ -768,6 +768,7 @@ export class FlightController {
   setMapMode(on: boolean, animate = false) {
     if (on === this.mapMode) return;
     this.mapMode = on;
+    if (on) this.cam.launch = null;
     this.map.setVisible(on);
     this.pipeline.setMapMode(on);
     this.mapUi.reset();
@@ -880,7 +881,7 @@ export class FlightController {
     this.stageLocked = !this.stageLocked;
     // The countdown ends in a stage: locking stops it (unlocking does not restart it).
     const counting = this.stageLocked && this.countdown !== null;
-    if (counting) this.countdown = null;
+    if (counting) { this.countdown = null; this.cam.launch = null; }
     this.world.message(this.stageLocked ? `Staging locked (${bindingLabel('stageLock')} to unlock)${counting ? ': launch countdown cancelled' : ''}` : 'Staging unlocked', this.stageLocked ? 'warn' : 'info', 2.5);
   }
 
@@ -921,6 +922,7 @@ export class FlightController {
     this.ownPortUid = null;
     if (this.countdown !== null && next) this.world.message('Launch countdown cancelled', 'info', 2.5);
     this.countdown = null;
+    this.cam.launch = null;
     this.stagePending = false;
     this.evaJumpPending = false;
     this.gearPending = undefined;
@@ -957,13 +959,18 @@ export class FlightController {
     if (this.countdown !== null) {
       // Stage again during the count: go now.
       this.countdown = null;
+      this.audio?.countdownTick(0);
       this.stagePending = true;
       return;
     }
-    if (game.get().settings.launchCountdown && wv?.mode === 'prelaunch' && !wv.state.eva && !this.network && !getTutorial() && this.world.canControl()) {
+    const pad = wv.mode === 'prelaunch' && !this.network && !getTutorial();
+    const settings = game.get().settings;
+    if (pad && settings.launchBroadcast && !settings.reduceMotion && !this.mapMode && this.cam.mode === 'auto') {
+      this.cam.launch = new LaunchSequence();
+    }
+    if (pad && settings.launchCountdown) {
       this.countdown = 3;
-      this.audio?.uiClick();
-      this.world.message('Launch countdown — Space again to go now', 'info', 3);
+      this.audio?.countdownTick(3);
       return;
     }
     this.stagePending = true;
@@ -972,13 +979,14 @@ export class FlightController {
   private tickCountdown(dt: number) {
     if (this.countdown === null || this.paused) return;
     const wv = this.world.active;
-    if (!wv || wv.mode !== 'prelaunch' || !this.world.canControl()) { this.countdown = null; return; }
+    if (!wv || wv.mode !== 'prelaunch' || !this.world.canControl()) { this.countdown = null; this.cam.launch = null; return; }
     const before = Math.ceil(this.countdown);
     this.countdown -= dt;
     if (this.countdown <= 0) {
       this.countdown = null;
+      this.audio?.countdownTick(0);
       this.stagePending = true;
-    } else if (Math.ceil(this.countdown) !== before) this.audio?.uiClick();
+    } else if (Math.ceil(this.countdown) !== before) this.audio?.countdownTick(Math.ceil(this.countdown));
   }
 
   /**
@@ -1319,6 +1327,7 @@ export class FlightController {
     this.reentryHeat = Math.min(1, Math.max(0, (Math.log10(Math.max(flux, 1)) - 4.0) / 1.5));
 
     // Camera
+    this.cameraRig.countdown = this.countdown;
     if (this.photo.active) this.photo.update(photoDt);
     else this.cameraRig.update(wv, origin, bodyState, airVel, t, dt, this.paused, this.uiHidden, this.viewport.height, this.site);
     const camera = this.cam.camera;

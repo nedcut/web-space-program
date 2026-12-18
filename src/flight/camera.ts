@@ -1,6 +1,6 @@
 import { game } from '../game/store';
 import * as THREE from 'three';
-import { liftoffDollyPitch, liftoffDollyScale, LIFTOFF_DOLLY, towerFov } from './cameraFraming';
+import { type LaunchSequence, liftoffDollyPitch, liftoffDollyScale, LIFTOFF_DOLLY, towerFov } from './cameraFraming';
 
 /**
  * Flight camera: orbits the active vessel. The scene origin is the vessel (floating origin), so the camera
@@ -164,6 +164,8 @@ const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class FlightCamera {
   readonly camera: THREE.PerspectiveCamera;
+  launch: LaunchSequence | null = null;
+  get orbiting() { return this.dragPointer !== null || !!(this.drive.yaw || this.drive.pitch || this.drive.zoom); }
   private _mode: CameraMode = 'auto';
   private cYaw = Math.PI * 0.75;
   private cPitch = 0.15;
@@ -217,6 +219,7 @@ export class FlightCamera {
   get mode() { return this._mode; }
   set mode(m: CameraMode) {
     if (m === this._mode) return;
+    this.launch = null;
     const prev = this._mode;
     // Keep the current view direction on screen; only the reference frame changes.
     if (this.horizonBasis || this._mode === 'locked') this.remap = this.camera.position.clone().normalize();
@@ -356,17 +359,20 @@ export class FlightCamera {
     this.cPitch += (this.tPitch - this.cPitch) * ko;
     this.cDist = Math.exp(Math.log(this.cDist) + (Math.log(this.tDist) - Math.log(this.cDist)) * ease(dt, this.zoomTau));
 
-    const yaw = this.cYaw + baseYaw;
-    const pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, this.cPitch + basePitch));
+    // Cut to a low three-quarter tracking shot, easing the visible offset back to the live Auto view.
+    const track = this.launch?.trackWeight ?? 0;
+    const yaw = this.cYaw + baseYaw + track * 0.85;
+    const pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, this.cPitch + basePitch + track * (-0.32 - this.cPitch)));
+    const distance = this.cDist + track * (framingDistance(this.radius) * 1.35 - this.cDist);
     const cp = Math.cos(pitch);
     const offset = new THREE.Vector3(Math.cos(yaw) * cp, Math.sin(pitch), Math.sin(yaw) * cp)
-      .multiplyScalar(this.cDist)
+      .multiplyScalar(distance)
       .applyQuaternion(this.basis);
 
     // Terrain collision: lift the camera along the local vertical, never through the ground.
     this.terrainPush = 0;
     if (f.clearance) {
-      const minClear = Math.max(0.6, this.cDist * 0.01);
+      const minClear = Math.max(0.6, distance * 0.01);
       const h = f.clearance(f.pivot ? offset.clone().add(f.pivot) : offset);
       if (Number.isFinite(h) && h < minClear) {
         this.terrainPush = minClear - h;
@@ -380,7 +386,7 @@ export class FlightCamera {
     this.smoothedUp.lerp(basisUp, ease(dt, this.upTau)).normalize();
 
     const px = f.pivot?.x ?? 0, py = f.pivot?.y ?? 0, pz = f.pivot?.z ?? 0;
-    const tower = this._mode === 'tower' ? f.eye ?? null : null;
+    const tower = this._mode === 'tower' || this.launch?.shot === 'tower' ? f.eye ?? null : null;
     if (tower) {
       // Fixed ground eye looking at the vessel, horizon level; the zoom keeps the climbing craft a readable size.
       this.camera.position.copy(tower);
@@ -396,22 +402,24 @@ export class FlightCamera {
     const cueTarget = f.motionEnabled === false ? 0 : f.fovBoost ?? 0;
     this.fovCue += (cueTarget - this.fovCue) * ease(dt, FOV_TAU);
     this.camera.fov = tower
-      ? towerFov(this.baseFov, this.radius, Math.hypot(this.camera.position.x - px, this.camera.position.y - py, this.camera.position.z - pz))
+      ? towerFov(this.baseFov, this.radius / (this.launch?.zoom ?? 1), Math.hypot(this.camera.position.x - px, this.camera.position.y - py, this.camera.position.z - pz))
       : this.baseFov + this.fovCue;
 
     // A directional impulse plus damped vibration: the first event frame always reads as a punch.
     if (f.motionEnabled === false) this.kick = 0;
     const shake = f.motionEnabled === false ? 0 : f.rumble ?? 0;
     if (shake > 1e-3 || this.kick > 1e-3) {
+      // A telephoto lens magnifies angular vibration. Keep the shake bounded in screen space.
+      const lens = tower ? this.camera.fov / this.baseFov : 1;
       const t = this.time;
-      this.camera.rotateX(this.kick * .025 + Math.sin(t*37.1)*shake*.014);
-      this.camera.rotateY(this.kick * -.012 + Math.sin(t*43.3)*shake*.012);
+      this.camera.rotateX(lens * (this.kick * .025 + Math.sin(t*37.1)*shake*.014));
+      this.camera.rotateY(lens * (this.kick * -.012 + Math.sin(t*43.3)*shake*.012));
       this.camera.translateY(this.kick * .28 + Math.sin(t*43.3)*shake*.08);
       this.camera.translateX(this.kick * -.18);
     }
     this.kick *= Math.exp(-dt / .32);
 
-    this.camera.near = Math.max(0.05, (tower ? Math.min(this.cDist, this.camera.position.length()) : this.cDist) * 0.005);
+    this.camera.near = Math.max(0.05, (tower ? Math.min(this.cDist, this.camera.position.length()) : distance) * 0.005);
     // Lens shift: an off-centre projection window, so the orbit geometry and controls are unchanged while the
     // vessel sits higher on screen. The view object is created once and then edited in place (no per-frame allocation).
     let centreShift = 0;
@@ -497,6 +505,7 @@ export class FlightCamera {
     const move = (e: PointerEvent) => {
       if (this.dragPointer !== e.pointerId) return;
       if (!enabled()) { this.dragPointer = null; return; }
+      this.launch = null;
       const dx = (e.clientX - this.lx) * 0.005;
       const dy = (e.clientY - this.ly) * 0.005;
       this.tYaw += dx;
@@ -524,6 +533,7 @@ export class FlightCamera {
     const wheel = (e: WheelEvent) => {
       if (!enabled()) return;
       e.preventDefault();
+      this.launch = null;
       const delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
       this.tDist = Math.max(this.minDistance, Math.min(this.maxDistance, this.tDist * Math.exp(delta * 0.0012)));
       this.zoomTau = ZOOM_TAU;

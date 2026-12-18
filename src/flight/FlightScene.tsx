@@ -512,7 +512,7 @@ export default function FlightScene() {
           )}
         </div>
       )}
-      {ready && banner && !lost && !photo.active && !help && !uiHidden && <ArrivalBanner banner={banner} />}
+      {ready && banner && !tele?.feel.launchShot && !lost && !photo.active && !help && !uiHidden && <ArrivalBanner banner={banner} />}
       {(!ready || loaderMounted) && (
         <div className="loading-screen" style={ready ? { opacity: 0, pointerEvents: 'none' } : undefined}>
           <div style={{ textAlign: 'center' }}>
